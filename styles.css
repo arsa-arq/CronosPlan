@@ -369,3 +369,55 @@ table.wl{border-collapse:collapse;font-size:11.5px}
 .gs-g .tw{display:inline-block;width:12px;transition:transform .15s;color:var(--muted)}
 .gs-g.shut .tw{transform:rotate(-90deg)}
 .gs-g small{margin-left:auto}
+
+/* ---------- recursos (detalles de tarea) ---------- */
+.dsec-rec>summary{background:#fff7ed;color:#9a3412;border-left:4px solid #f97316}
+.rcg{border:1px solid var(--line);border-radius:8px;margin-bottom:8px;overflow:hidden}
+.rcg-h{display:flex;align-items:center;gap:6px;padding:6px 8px;background:#fafbfc;font-weight:600;font-size:12px;border-bottom:1px solid var(--line-2)}
+.rcg-h i{width:9px;height:9px;border-radius:3px;display:inline-block}
+.rcg-h small{color:var(--muted);font-weight:500;font-size:11px}
+.rcg>small{display:block;padding:4px 8px 6px}
+.rcr{display:grid;grid-template-columns:84px 1fr 92px 30px;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--line-2)}
+.rcr .in{padding:4px 6px;min-width:0}
+.rcr code{font:600 12px ui-monospace,Consolas,monospace;padding:3px 6px;border-radius:6px;background:#f1f5f9;border-left:3px solid var(--c);white-space:nowrap}
+.rcr .btn{padding:4px 0;justify-content:center}
+.rcnew{background:#fcfcfd;border-bottom:0}
+.rcpre{display:flex;align-items:center;gap:2px;min-width:0}
+.rcpre em{font:600 12px ui-monospace,Consolas,monospace;color:var(--muted);font-style:normal}
+.rcpre select.in{padding:4px 2px;width:50px;flex:none}
+.rcpre input.in{width:100%}
+.rcl .li code{font:600 12px ui-monospace,Consolas,monospace;margin-right:6px}
+
+/* ---------- módulo Recursos: calendario por turnos ---------- */
+.rclg{display:flex;flex-wrap:wrap;gap:6px 16px;margin:14px 0 8px;font-size:12px;color:var(--muted)}
+.rclg span{display:inline-flex;align-items:center;gap:6px}
+.rclg i{width:14px;height:12px;border-radius:3px;display:inline-block;border:1px solid var(--line)}
+.rclg i.sd{background:#fffbeb}.rclg i.sn{background:#e0e7ff}.rclg i.nwi{background:repeating-linear-gradient(135deg,#f1f4f7 0 3px,#e2e8f0 3px 5px)}
+.rcw{max-height:calc(100vh - 330px)}
+table.rct{border-collapse:separate;border-spacing:0;font-size:11.5px;background:#fff}
+.rct th,.rct td{border-bottom:1px solid var(--line-2);padding:0}
+.rct thead th{position:sticky;top:0;background:#fafbfc;z-index:2;color:var(--muted);font-weight:600;text-align:center}
+.rct thead tr+tr th{top:31px}
+.rct th.dh{padding:3px 0;border-left:1px solid var(--line);line-height:1.2;height:31px}
+.rct th.dh.wk{border-left:2px solid #cbd5e1}
+.rct th.td{color:var(--today);background:#fff7ed}
+.rct th.sh{font-size:10px;width:22px;min-width:22px;height:18px}
+.rct th.sd{background:#fffbeb}.rct th.sn{background:#e0e7ff;color:#3730a3}
+.rct .rc-l{position:sticky;left:0;z-index:1;background:#fff;text-align:left;padding:4px 10px;min-width:210px;max-width:260px;border-right:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rct thead .rc-l{z-index:3;background:#fafbfc}
+.rct td.rc-l b{font-family:ui-monospace,Consolas,monospace;margin-right:8px}
+.rct td.rc-l span{color:var(--muted)}
+.rct tr.rcgrp td{background:#f8fafc;font-weight:700;font-size:12px;padding:6px 10px;color:#334155}
+.rct tr.rcgrp td.rc-l{background:#f8fafc}
+.rct tr.rcgrp small{color:var(--muted);font-weight:500}
+.rct td.c{width:22px;min-width:22px;height:26px;text-align:center}
+.rct td.sd{border-left:1px solid var(--line-2)}
+.rct td.sn{background:#f5f7ff}
+.rct td.nw{background:repeating-linear-gradient(135deg,#f8fafc 0 3px,#eef1f5 3px 5px)}
+.rct td.td{box-shadow:inset 0 0 0 1px #fdba74}
+.rchip{display:block;margin:3px 2px;height:18px;border-radius:4px;cursor:pointer;color:#fff;font-size:10px;font-weight:700;line-height:18px}
+.rchip:hover{filter:brightness(.9);outline:2px solid rgba(15,23,42,.25)}
+.rchip.cf{animation:rcpulse 1.4s ease-in-out infinite}
+@keyframes rcpulse{50%{opacity:.6}}
+.rct td.rc-n{padding:0 10px;font-weight:600;border-left:1px solid var(--line)}
+.rccf .li{gap:8px;flex-wrap:wrap}

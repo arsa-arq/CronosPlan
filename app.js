@@ -350,7 +350,7 @@ function render(keepView) {
   renderToolbar();
   if (UI.view === 'res') UI.view = 'kpi';
   const v = UI.view;
-  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else renderDash();
+  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (v === 'rcs') renderRecursos(); else renderDash();
   renderDrawer();
 }
 function uiMut(fn) { if (ALL()) { fn(); compute(); render(); } else mutate(fn); }
@@ -743,7 +743,7 @@ function renderDrawer() {
   const dis = sum ? 'disabled' : '';
   const others = T().filter(x => x.id !== t.id);
   const sc = dr.querySelector('.dr-b'), keep = sc && dr.dataset.tid === t.id ? sc.scrollTop : 0; dr.dataset.tid = t.id;
-  const S = UI.drSec = UI.drSec || { cfg: true, ctl: true, inf: false };
+  const S = UI.drSec = Object.assign({ cfg: true, ctl: true, rec: true, inf: false }, UI.drSec || {});
   const sec = (k, ttl, sub, html) => `<details class="dsec dsec-${k}" data-sec="${k}" ${S[k] ? 'open' : ''}><summary><span class="dsec-t">${ttl}</span>${sub ? `<small>${sub}</small>` : ''}</summary><div class="dsec-b">${html}</div></details>`;
   dr.innerHTML = `<div class="dr-h"><span class="tag" style="background:${sum ? '#e2e8f0' : t.milestone ? '#ede9fe' : '#ccfbf1'}">${sum ? 'Fase' : t.milestone ? 'Hito' : 'Tarea'} ${r.wbs}</span><span class="ttl">${esc(t.name)}</span><button class="x" data-close title="Cerrar">✕</button></div>
   <div class="dr-b">
@@ -775,6 +775,7 @@ function renderDrawer() {
       <div class="lst">${(t.log || []).map((x, i) => `<div class="li"><span style="flex:1">${fmtL(x.d)}</span><b>${x.q > 0 ? '+' : ''}${fmtQ(x.q)} ${esc(t.unit || '')}</b><button class="x" data-lx="${i}" title="Eliminar registro">✕</button></div>`).join('') || '<div class="li" style="color:var(--muted)">Sin registros</div>'}</div>
       <div style="display:flex;gap:6px;margin-top:6px"><input class="in" type="date" id="lgD" value="${iso(todayDay())}" style="flex:1"><input class="in" type="number" step="any" id="lgQ" placeholder="Cantidad" style="width:100px"><button class="btn primary" data-lgadd>Registrar</button></div></div>`}
     ${costCtl(t, r)}`)}
+    ${sec('rec', 'Recursos', (() => { const rc = t.rec || {}, ne = (rc.eq || []).length, np = (rc.pe || []).length; return r.kids.length ? 'de sus tareas' : `${ne} equipo${ne === 1 ? '' : 's'} · ${np} persona${np === 1 ? '' : 's'}`; })(), rcSec(t, r))}
     ${sec('inf', 'Notas e indicadores', '', `
     <div class="fld"><label>Notas</label><textarea class="in" data-k="notes" placeholder="Descripción, entregables, observaciones…">${esc(t.notes)}</textarea></div>
     <div class="info">
@@ -789,6 +790,7 @@ function renderDrawer() {
 }
 function onDrawer(e) {
   const el = e.target, id = UI.drawer, t = byId(id); if (!t) return;
+  if (onRecDrawer(e, t)) return;
   if (e.type === 'click') {
     if (el.closest('[data-close]')) { UI.drawer = null; renderDrawer(); return; }
     if (el.closest('[data-del]')) return delTasks(id);
@@ -1511,6 +1513,144 @@ function importMSP(txt) {
   P = cur; if (cur) buildCal(); return p;
 }
 
+/* ---------- recursos: equipos y personal clave por tarea, calendario por turnos ---------- */
+const RC_EQ = [['TAL', 'Taladros', '#f97316'], ['GEO', 'Geofísica', '#8b5cf6'], ['INS', 'In situ', '#0ea5e9']];
+const RC_PE = [['ING', 'Ingeniero', '#0d9488'], ['INS', 'Inspector', '#e11d48'], ['OPE', 'Operador', '#64748b']];
+const RC_SH = [['D', 'Día', '06:00–18:00'], ['N', 'Noche', '18:00–06:00'], ['DN', 'Día+Noche', '24 h']];
+const rcShL = s => (RC_SH.find(x => x[0] === s) || RC_SH[0]);
+const rcKind = (kind, a) => (kind === 'eq' ? RC_EQ : RC_PE).find(x => x[0] === a) || ['', '', '#94a3b8'];
+const rcKey = (kind, c) => kind + ':' + c; // 'eq:INS-001' (equipo In situ) ≠ 'pe:INS-001' (Inspector)
+function normRec(t) { t.rec = t.rec || {}; t.rec.eq = t.rec.eq || []; t.rec.pe = t.rec.pe || []; return t.rec; }
+function rcCode(pref, raw) { // "5", "005", "TAL5", "tal-005" → "TAL-005"; null si no es válido
+  const s = String(raw || '').trim().toUpperCase(), m = s.match(/^([A-Z]{3})?\s*-?\s*(\d{1,3})$/);
+  if (!m || (m[1] && m[1] !== pref) || !(+m[2] > 0)) return null;
+  return pref + '-' + String(+m[2]).padStart(3, '0');
+}
+function rcCatalog() { // recursos conocidos del proyecto (para autocompletar nombres)
+  const m = {}; T().forEach(t => { if (!t.rec) return; ['eq', 'pe'].forEach(k => (t.rec[k] || []).forEach(x => { if (x.n) m[rcKey(k, x.c)] = x.n; })); }); return m;
+}
+const rcShSel = (attr, v) => `<select class="in rcsh" ${attr} title="Turno">${RC_SH.map(([k, l, h]) => `<option value="${k}" ${v === k ? 'selected' : ''} title="${h}">${l}</option>`).join('')}</select>`;
+function rcRow(kind, x, i) {
+  const [, l, col] = rcKind(kind, x.a);
+  return `<div class="rcr"><code style="--c:${col}" title="${kind === 'eq' ? 'Equipo · ' : 'Categoría · '}${l}">${esc(x.c)}</code><input class="in" data-rcn="${kind}|${i}" value="${esc(x.n || '')}" placeholder="Nombre">${rcShSel(`data-rcs="${kind}|${i}"`, x.s)}<button class="x" data-rcx="${kind}|${i}" title="Quitar">✕</button></div>`;
+}
+function rcSec(t, r) {
+  if (r.kids.length) { // fase: resumen de los recursos de sus tareas
+    const eq = {}, pe = {}; const walk = id => { const rx = R[id]; if (rx.kids.length) return rx.kids.forEach(walk); const rc = rx.t.rec; if (!rc) return; (rc.eq || []).forEach(x => eq[x.c] = x.n); (rc.pe || []).forEach(x => pe[x.c] = x.n); };
+    walk(t.id); const li = o => Object.keys(o).sort().map(c => `<div class="li"><code>${esc(c)}</code><span>${esc(o[c] || '')}</span></div>`).join('');
+    return Object.keys(eq).length + Object.keys(pe).length ? `${Object.keys(eq).length ? `<div class="fld"><label>Equipos en sus tareas</label><div class="lst rcl">${li(eq)}</div></div>` : ''}${Object.keys(pe).length ? `<div class="fld"><label>Personal clave en sus tareas</label><div class="lst rcl">${li(pe)}</div></div>` : ''}`
+      : '<p style="color:var(--muted);font-size:12px;margin:0 0 10px">Los recursos se registran en cada tarea de la fase.</p>';
+  }
+  const rc = t.rec || { eq: [], pe: [] }, cat = rcCatalog();
+  const dl = (id, kind, pref) => `<datalist id="${id}">${Object.entries(cat).filter(([k]) => k.startsWith(kind + ':' + (pref ? pref + '-' : ''))).map(([k, n]) => `<option value="${esc(n)}">${esc(k.slice(3))}</option>`).join('')}</datalist>`;
+  const eq = RC_EQ.map(([a, l, col]) => { const rows = (rc.eq || []).map((x, i) => [x, i]).filter(([x]) => x.a === a);
+    return `<div class="rcg"><div class="rcg-h"><i style="background:${col}"></i>${l}<small>código ${a}-###</small><span class="grow"></span><small>${rows.length || ''}</small></div>
+      ${rows.map(([x, i]) => rcRow('eq', x, i)).join('')}
+      <div class="rcr rcnew" data-rck="eq" data-rca="${a}"><div class="rcpre"><em>${a}-</em><input class="in" data-rq="c" inputmode="numeric" maxlength="7" placeholder="001" title="Número de 3 dígitos"></div><input class="in" data-rq="n" placeholder="Nombre del equipo" list="rcL-eq-${a}">${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Agregar">+</button></div>
+      ${dl('rcL-eq-' + a, 'eq', a)}</div>`; }).join('');
+  const pe = `<div class="rcg"><div class="rcg-h"><i style="background:#334155"></i>Personal clave<small>ING · INS · OPE + ###</small><span class="grow"></span><small>${(rc.pe || []).length || ''}</small></div>
+    ${(rc.pe || []).map((x, i) => rcRow('pe', x, i)).join('')}
+    <div class="rcr rcnew" data-rck="pe"><div class="rcpre"><select class="in" data-rq="a" title="Categoría">${RC_PE.map(([k, l]) => `<option value="${k}" title="${l}">${k}</option>`).join('')}</select><input class="in" data-rq="c" inputmode="numeric" maxlength="7" placeholder="001" title="Número de 3 dígitos"></div><input class="in" data-rq="n" placeholder="Nombre" list="rcL-pe">${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Agregar">+</button></div>
+    ${dl('rcL-pe', 'pe', '')}<small style="color:var(--muted)">ING: Ingeniero · INS: Inspector · OPE: Operador</small></div>`;
+  return `<div class="fld"><label>Equipos</label>${eq}</div><div class="fld"><label>Personal clave</label>${pe}</div>
+    <p style="color:var(--muted);font-size:11.5px;margin:0 0 10px">Turnos: Día 06:00–18:00 · Noche 18:00–06:00. Se asignan en los días laborables de la tarea; vea el módulo <a href="#" data-rcview>Recursos</a>.</p>`;
+}
+function onRecDrawer(e, t) { // devuelve true si atendió el evento
+  const el = e.target;
+  if (e.type === 'click') {
+    if (el.closest('[data-rcview]')) { e.preventDefault(); setView('rcs'); return true; }
+    const x = el.closest('[data-rcx]'); if (x) { const [k, i] = x.dataset.rcx.split('|'); mutate(() => normRec(t)[k].splice(+i, 1)); return true; }
+    if (el.closest('[data-rcadd]')) {
+      const row = el.closest('.rcnew'), kind = row.dataset.rck, a = kind === 'eq' ? row.dataset.rca : $('[data-rq="a"]', row).value, g = q => $(`[data-rq="${q}"]`, row).value;
+      const c = rcCode(a, g('c')); if (!c) { toast(`Código no válido: use ${a} seguido de un número de 3 dígitos (ej. ${a}-001)`); return true; }
+      if ((t.rec && t.rec[kind] || []).some(y => y.c === c)) { toast(`${c} ya está asignado a esta tarea`); return true; }
+      const n = g('n').trim() || rcCatalog()[rcKey(kind, c)] || '';
+      mutate(() => { normRec(t)[kind].push({ a, c, n, s: g('s') }); t.rec[kind].sort((p, q) => p.c.localeCompare(q.c)); });
+      toast(`${c} asignado`); return true;
+    }
+    return false;
+  }
+  if (e.type !== 'change') return false;
+  if (el.dataset.rq && el.closest('.rcnew')) { // autocompletar código ↔ nombre desde el catálogo
+    const row = el.closest('.rcnew'), kind = row.dataset.rck, cat = rcCatalog(), cIn = $('[data-rq="c"]', row), nIn = $('[data-rq="n"]', row);
+    const a = kind === 'eq' ? row.dataset.rca : $('[data-rq="a"]', row).value;
+    if (el.dataset.rq === 'c' || el.dataset.rq === 'a') { const c = rcCode(a, cIn.value); if (c && cat[rcKey(kind, c)] && !nIn.value) nIn.value = cat[rcKey(kind, c)]; }
+    if (el.dataset.rq === 'n' && !cIn.value) { const hit = Object.entries(cat).find(([k, n]) => n === el.value && k.startsWith(kind + ':' + (kind === 'eq' ? a + '-' : ''))); if (hit) { const c = hit[0].slice(3); if (kind === 'pe') $('[data-rq="a"]', row).value = c.slice(0, 3); cIn.value = c.slice(4); } }
+    return true;
+  }
+  if (el.dataset.rcn) { const [k, i] = el.dataset.rcn.split('|'); mutate(() => { normRec(t)[k][+i].n = el.value.trim(); }); return true; }
+  if (el.dataset.rcs) { const [k, i] = el.dataset.rcs.split('|'); mutate(() => { normRec(t)[k][+i].s = el.value; }); return true; }
+  return false;
+}
+// --- módulo Recursos: calendario por turnos ---
+function rcTaskDays(t) { const r = R[t.id]; if (!r) return []; const a = startDay(r), b = endDay(r), out = []; for (let d = a; d <= b; d++) if (CAL.isWork(d) || (t.milestone && d === a)) out.push(d); return out; }
+function rcData() { // recursos del proyecto con sus asignaciones día/turno
+  const M = new Map();
+  for (const t of T()) { if (!t.rec || R[t.id].kids.length) continue; const days = rcTaskDays(t);
+    ['eq', 'pe'].forEach(kind => (t.rec[kind] || []).forEach(x => { const k = rcKey(kind, x.c);
+      if (!M.has(k)) M.set(k, { k, kind, a: x.a, c: x.c, n: '', occ: {} }); const o = M.get(k); if (x.n) o.n = x.n;
+      const shs = x.s === 'DN' ? ['D', 'N'] : [x.s === 'N' ? 'N' : 'D'];
+      days.forEach(d => shs.forEach(s => (o.occ[d + s] = o.occ[d + s] || []).push(t.id))); })); }
+  return [...M.values()].sort((p, q) => p.c.localeCompare(q.c));
+}
+const monday = d => d - ((dow(d) + 6) % 7);
+function renderRecursos() {
+  const F = UI.rcF = Object.assign({ a: monday(todayDay()), n: 14, f: '' }, UI.rcF || {});
+  const all = rcData();
+  if (!UI.rcF0) { UI.rcF0 = 1; const first = Math.min(...all.flatMap(o => Object.keys(o.occ).map(k => +k.slice(0, -1)))); // abrir donde hay asignaciones
+    if (isFinite(first) && !all.some(o => Object.keys(o.occ).some(k => { const d = +k.slice(0, -1); return d >= F.a && d < F.a + F.n; }))) F.a = monday(first); }
+  const days = Array.from({ length: F.n }, (_, i) => F.a + i), tdy = todayDay();
+  const list = all.filter(o => !F.f || o.kind === F.f);
+  const PL = { ING: 'Ingenieros', INS: 'Inspectores', OPE: 'Operadores' };
+  const groups = [...(F.f === 'pe' ? [] : RC_EQ.map(([a, l, c]) => ['eq', a, `Equipos · ${l}`, c])), ...(F.f === 'eq' ? [] : RC_PE.map(([a, l, c]) => ['pe', a, `Personal clave · ${PL[a]}`, c]))];
+  let nTurn = 0, conf = [];
+  list.forEach(o => days.forEach(d => ['D', 'N'].forEach(s => { const v = o.occ[d + s]; if (v) { nTurn++; if (v.length > 1) conf.push([o, d, s, v]); } })));
+  const cell = (o, d, s) => { const v = o.occ[d + s], nw = !CAL.isWork(d); const cls = `c ${s === 'D' ? 'sd' : 'sn'}${nw ? ' nw' : ''}${d === tdy ? ' td' : ''}`;
+    if (!v) return `<td class="${cls}"></td>`; const t0 = byId(v[0]);
+    const ttl = `${o.c} · ${rcShL(s)[1]} ${rcShL(s)[2]} · ${fmtL(d)}\n` + v.map(id => `${R[id].wbs} ${byId(id).name}`).join('\n') + (v.length > 1 ? '\n⚠ Cruce: el recurso está en ' + v.length + ' tareas en el mismo turno' : '');
+    return `<td class="${cls}"><span class="rchip${v.length > 1 ? ' cf' : ''}" style="background:${v.length > 1 ? 'var(--crit)' : (t0.color || '#14b8a6')}" data-tid="${v[0]}" title="${esc(ttl)}">${v.length > 1 ? '!' + v.length : ''}</span></td>`; };
+  const body = groups.map(([kind, a, l, col]) => { const rs = list.filter(o => o.kind === kind && o.a === a); if (!rs.length) return '';
+    return `<tr class="rcgrp"><td class="rc-l" style="border-left:4px solid ${col}">${l} <small>(${a})</small></td><td colspan="${F.n * 2 + 1}"></td></tr>` + rs.map(o => {
+      const n = days.reduce((s, d) => s + (o.occ[d + 'D'] ? 1 : 0) + (o.occ[d + 'N'] ? 1 : 0), 0);
+      return `<tr><td class="rc-l"><b>${esc(o.c)}</b><span>${esc(o.n)}</span></td>${days.map(d => cell(o, d, 'D') + cell(o, d, 'N')).join('')}<td class="num rc-n">${n || ''}</td></tr>`; }).join(''); }).join('');
+  const kpi = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
+  const seg = (k, v, l) => `<button data-rcf="${k}" data-v="${v}" class="${F[k] == v ? 'on' : ''}">${l}</button>`;
+  $('#main').innerHTML = `<div class="page rcs"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Recursos · ${esc(P.name)}</h2><span class="grow"></span>
+      <button class="btn" data-rcnav="-1" title="Período anterior">◀</button><button class="btn" data-rcnav="0">Hoy</button><button class="btn" data-rcnav="1" title="Período siguiente">▶</button>
+      <b style="min-width:190px;text-align:center">${fmtL(days[0])} – ${fmtL(days[days.length - 1])}</b>
+      <div class="seg">${seg('n', 7, '1 sem')}${seg('n', 14, '2 sem')}${seg('n', 28, '4 sem')}</div>
+      <div class="seg">${seg('f', '', 'Todos')}${seg('f', 'eq', 'Equipos')}${seg('f', 'pe', 'Personal')}</div>
+      <button class="btn primary" data-rccsv>Excel (CSV)</button></div>
+    <div class="kpis" style="margin-top:12px">
+      ${kpi('Equipos', all.filter(o => o.kind === 'eq').length, RC_EQ.map(([a]) => `${a} ${all.filter(o => o.kind === 'eq' && o.a === a).length}`).join(' · '))}
+      ${kpi('Personal clave', all.filter(o => o.kind === 'pe').length, RC_PE.map(([a]) => `${a} ${all.filter(o => o.kind === 'pe' && o.a === a).length}`).join(' · '))}
+      ${kpi('Turnos asignados', nTurn, 'recurso × turno en el período')}
+      ${kpi('Cruces de turno', conf.length, conf.length ? 'recurso en 2 o más tareas a la vez' : 'sin cruces en el período', conf.length ? 'var(--crit)' : '#059669')}
+    </div>
+    <div class="rclg"><span><i class="sd"></i>D · Día 06:00–18:00</span><span><i class="sn"></i>N · Noche 18:00–06:00</span><span><i style="background:var(--crit)"></i>Cruce (clic para ver)</span><span><i class="nwi"></i>No laborable</span><span>El color de cada celda es el de la tarea · clic para abrir sus detalles</span></div>
+    ${list.length ? `<div class="wl-wrap rcw"><table class="rct"><thead><tr><th rowspan="2" class="rc-l">Recurso</th>${days.map(d => { const [, m, dd] = ymd(d); return `<th colspan="2" class="dh${CAL.isWork(d) ? '' : ' nw'}${d === tdy ? ' td' : ''}${dow(d) === 1 ? ' wk' : ''}">${DOWL[dow(d)]}<br>${dd}/${String(m + 1).padStart(2, '0')}</th>`; }).join('')}<th rowspan="2" class="num">Turnos</th></tr>
+      <tr>${days.map(d => `<th class="sh sd${CAL.isWork(d) ? '' : ' nw'}">D</th><th class="sh sn${CAL.isWork(d) ? '' : ' nw'}">N</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`
+      : '<div class="empty">Aún no hay recursos asignados. Abra una tarea (doble clic en el Gantt) y registre equipos y personal clave en la sección <b>Recursos</b>.</div>'}
+    ${conf.length ? `<h3 style="color:var(--crit)">Cruces de turno en el período</h3><div class="lst rccf">${conf.map(([o, d, s, v]) => `<div class="li"><b>${esc(o.c)}</b><span>${fmtL(d)} · ${rcShL(s)[1]}</span><span class="grow"></span>${v.map(id => `<button class="link" data-tid="${id}">${R[id].wbs} ${esc(byId(id).name)}</button>`).join(' · ')}</div>`).join('')}</div>` : ''}
+  </div>`;
+  const m = $('#main'); m.oninput = null; m.onchange = null;
+  m.onclick = e => {
+    const nv = e.target.closest('[data-rcnav]'); if (nv) { const k = +nv.dataset.rcnav; F.a = k ? F.a + k * (F.n === 28 ? 28 : 7) : monday(todayDay()); return renderRecursos(); }
+    const f = e.target.closest('[data-rcf]'); if (f) { F[f.dataset.rcf] = f.dataset.rcf === 'n' ? +f.dataset.v : f.dataset.v; return renderRecursos(); }
+    if (e.target.closest('[data-rccsv]')) return rcCSV();
+    const c = e.target.closest('[data-tid]'); if (c) openDrawer(c.dataset.tid);
+  };
+}
+function rcCSV() {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const lines = [['Fecha', 'Turno', 'Horario', 'Tipo', 'Área / Categoría', 'Código', 'Nombre', 'EDT', 'Tarea', 'Cruce']];
+  rcData().forEach(o => Object.keys(o.occ).sort().forEach(ks => { const d = +ks.slice(0, -1), s = ks.slice(-1), v = o.occ[ks];
+    v.forEach(id => lines.push([fmtD(d), rcShL(s)[1], rcShL(s)[2], o.kind === 'eq' ? 'Equipo' : 'Personal clave', rcKind(o.kind, o.a)[1], o.c, o.n, R[id].wbs, byId(id).name, v.length > 1 ? 'Sí' : ''])); }));
+  if (lines.length < 2) return toast('No hay recursos asignados');
+  lines.splice(1, lines.length - 1, ...lines.slice(1).sort((p, r) => toDay(p[0]) - toDay(r[0]) || p[1].localeCompare(r[1]) || p[5].localeCompare(r[5])));
+  download(fname('csv').replace(/\.csv$/, ' - recursos por turno.csv'), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+
 /* ---------- localización geográfica (GMS) y módulo GeoEspacial ---------- */
 const GEO_CATS = [['tal', 'Taladros', /taladr/i, '#f97316'], ['geo', 'Geofísica', /geof[ií]s/i, '#8b5cf6'], ['ins', 'In situ', /in\s*-?\s*situ/i, '#0ea5e9']];
 function geoCat(t) { // categoría geo de la tarea (por su nombre o el de sus fases superiores)
@@ -1700,6 +1840,8 @@ function sampleProject() {
   first(2).deps.push({ id: sub[1][0], type: 'SS', lag: 0 });
   first(3).deps.push({ id: sub[1][0], type: 'SS', lag: 2 });
   first(4).deps.push({ id: sub[1][0], type: 'SS', lag: 3 });
+  const ex = [['TAL', 'Taladro de perforación 1', [['ING', 'Ingeniero residente', 'D'], ['OPE', 'Perforador', 'DN']], 'DN'], ['GEO', 'Sismógrafo 24 canales', [['ING', 'Ingeniero de geofísica', 'D'], ['OPE', 'Técnico de geofísica', 'D']], 'D'], ['INS', 'Equipo de penetración (SPT)', [['INS', 'Inspector de campo', 'D']], 'D']];
+  ex.forEach(([a, n, pe, s], i) => { first(i + 1).rec = { eq: [{ a, c: a + '-001', n, s }], pe: pe.map(([pa, pn, ps]) => ({ a: pa, c: pa + (i === 1 ? '-002' : '-001'), n: pn, s: ps })) }; });
   first(5).deps.push({ id: ph[2], type: 'FS', lag: 0 }, { id: ph[3], type: 'FS', lag: 0 }, { id: ph[4], type: 'FS', lag: 0 });
   compute();
   P = cur; if (cur) { buildCal(); compute(); }
