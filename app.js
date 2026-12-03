@@ -1,0 +1,1778 @@
+'use strict';
+/* =====================================================================
+   Cronos Plan — programador de proyectos con diagrama de Gantt
+   App web autónoma: HTML + JS, sin servidor. Datos en localStorage.
+   ===================================================================== */
+
+const DAYMS = 86400000, RH = 34;
+const BASE_DAY = Math.floor(Date.UTC(1990, 0, 1) / DAYMS), SPAN = 45000;
+const STORE = 'cronosplan.v1';
+const ZOOMS = { day: { ppd: 30, l: 'Día' }, week: { ppd: 13, l: 'Semana' }, month: { ppd: 4, l: 'Mes' }, quarter: { ppd: 1.5, l: 'Trimestre' } };
+const STATUS = [['todo', 'Pendiente', '#94a3b8'], ['doing', 'En curso', '#3b82f6'], ['review', 'En revisión', '#f59e0b'], ['done', 'Completada', '#10b981']];
+const PRIORITY = [['low', 'Baja', '#94a3b8'], ['normal', 'Normal', '#3b82f6'], ['high', 'Alta', '#f97316'], ['urgent', 'Urgente', '#e11d48']];
+const COLORS = ['#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#eab308', '#22c55e', '#64748b'];
+const RCOLORS = ['#0ea5e9', '#8b5cf6', '#f97316', '#10b981', '#ec4899', '#eab308', '#6366f1', '#ef4444'];
+const MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const MONTHS_L = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const DOWL = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+const DEPT = { FS: 'Fin → Inicio', SS: 'Inicio → Inicio', FF: 'Fin → Fin', SF: 'Inicio → Fin' };
+const COLS = [
+  { k: 'wbs', t: 'EDT', w: 46 }, { k: 'name', t: 'Nombre de la tarea', w: 250 }, { k: 'start', t: 'Inicio', w: 84 },
+  { k: 'end', t: 'Fin', w: 84 }, { k: 'dur', t: 'Dur.', w: 52 }, { k: 'prog', t: 'Avance', w: 86 },
+  { k: 'qp', t: 'Cant. prog.', w: 78 }, { k: 'qe', t: 'Cant. ejec.', w: 78 },
+  { k: 'pred', t: 'Predec.', w: 80 }
+];
+
+/* ---------- utilidades ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const toDay = s => {
+  if (!s) return null; s = String(s).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return Math.floor(Date.UTC(+m[1], m[2] - 1, +m[3]) / DAYMS);
+  m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/); if (m) { let y = +m[3]; if (y < 100) y += 2000; return Math.floor(Date.UTC(y, m[2] - 1, +m[1]) / DAYMS); }
+  return null;
+};
+const iso = n => new Date(n * DAYMS).toISOString().slice(0, 10);
+const dow = n => (((n + 4) % 7) + 7) % 7;
+const ymd = n => { const d = new Date(n * DAYMS); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()]; };
+const dayOf = (y, m, d) => Math.floor(Date.UTC(y, m, d) / DAYMS);
+const fmtD = n => { const [y, m, d] = ymd(n); return `${String(d).padStart(2, '0')}/${String(m + 1).padStart(2, '0')}/${String(y).slice(2)}`; };
+const fmtL = n => { const [y, m, d] = ymd(n); return `${d} ${MONTHS[m]} ${y}`; };
+const todayDay = () => { const t = new Date(); return dayOf(t.getFullYear(), t.getMonth(), t.getDate()); };
+const money = v => (P.currency || '$') + ' ' + Math.round(v).toLocaleString('es-CO');
+const initials = s => String(s || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+const isoWeek = n => { const d = n + 3 - ((dow(n) + 6) % 7); const y = ymd(d)[0]; return 1 + Math.floor((d - dayOf(y, 0, 4) + ((dow(dayOf(y, 0, 4)) + 6) % 7) - 3 + 3) / 7); };
+const I = {
+  plus: 'M12 5v14M5 12h14', ms: 'M12 3l8 9-8 9-8-9z', indent: 'M3 5h18M11 10h10M11 15h10M3 20h18M3 9l4 3-4 3',
+  outdent: 'M3 5h18M11 10h10M11 15h10M3 20h18M7 9l-4 3 4 3', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M18 13l-6 6-6-6',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-4',
+  redo: 'M15 14l5-5-5-5M20 9H9a5 5 0 000 10h4', today: 'M4 6h16v14H4zM4 10h16M9 3v4M15 3v4M12 14v2',
+  search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4', expand: 'M7 10l5 5 5-5', collapse: 'M7 14l5-5 5 5',
+  link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
+  info: 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v6M12 7.5v.5', fit: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'
+};
+const ic = n => `<svg class="ic" viewBox="0 0 24 24"><path d="${I[n]}"/></svg>`;
+
+/* ---------- estado ---------- */
+let DB, P, CAL, R = {}, RANGE = null;
+const UI = { sideW: 15, view: 'kpi', sel: null, drawer: null, filter: '', showCrit: true, showBase: true, gridW: 980 };
+const UNDO = [], REDO = [];
+
+/* ---------- calendario laboral ---------- */
+function buildCal() {
+  if (!P.workdays || !P.workdays.length) P.workdays = [1, 2, 3, 4, 5];
+  const wset = new Set(P.workdays.map(Number)), hol = new Set((P.holidays || []).map(toDay).filter(x => x != null));
+  const pre = new Int32Array(SPAN + 1), works = [];
+  for (let i = 0; i < SPAN; i++) { pre[i] = works.length; const d = BASE_DAY + i; if (wset.has(dow(d)) && !hol.has(d)) works.push(d); }
+  pre[SPAN] = works.length;
+  CAL = { pre, works, isWork: d => wset.has(dow(d)) && !hol.has(d) };
+}
+const wi = d => CAL.pre[clamp(d - BASE_DAY, 0, SPAN)];        // índice laboral (nº de días laborables antes de d)
+const wd = i => CAL.works[clamp(i, 0, CAL.works.length - 1)]; // i-ésimo día laborable
+const snap = d => wd(wi(d));                                   // siguiente día laborable (o el mismo)
+
+/* ---------- modelo ---------- */
+function newProject(name) {
+  const t = todayDay();
+  return { id: uid(), name: name || 'Nuevo proyecto', start: t - ((dow(t) + 6) % 7), workdays: [1, 2, 3, 4, 5], holidays: [], hpd: 8,
+    currency: '$', auto: true, tasks: [], resources: [], baseline: null, zoom: 'week', created: Date.now() };
+}
+function newTask(o) {
+  return Object.assign({ id: uid(), name: 'Nueva tarea', parent: null, start: P.start, dur: 1, milestone: false, progress: 0,
+    status: 'todo', priority: 'normal', color: '', deps: [], res: [], cost: 0, notes: '', collapsed: false }, o);
+}
+const T = () => P.tasks;
+const byId = id => R[id] && R[id].t;
+const isSum = id => R[id] && R[id].kids.length > 0;
+const startDay = r => wd(r.es);
+const endDay = r => r.ef > r.es ? wd(r.ef - 1) : wd(r.es);
+const durOf = r => r.ef - r.es;
+
+/* ---------- cálculo: jerarquía, programación automática, ruta crítica ---------- */
+function compute() {
+  const tasks = T(); R = {}; tasks.forEach(t => { if ((t.costs && t.costs.length) || t.cobros) normCosts(t); });
+  tasks.forEach(t => { R[t.id] = { t, kids: [], lvl: 0, wbs: '' }; });
+  tasks.forEach(t => { if (t.parent && R[t.parent] && t.parent !== t.id) R[t.parent].kids.push(t.id); else t.parent = null; });
+  const num = (ids, pre, lvl) => ids.forEach((id, i) => { const r = R[id]; r.wbs = pre + (i + 1); r.lvl = lvl; num(r.kids, r.wbs + '.', lvl + 1); });
+  num(tasks.filter(t => !t.parent).map(t => t.id), '', 0);
+  tasks.forEach(t => { t.deps = (t.deps || []).filter(d => R[d.id] && d.id !== t.id); });
+  // hojas
+  for (const t of tasks) {
+    const r = R[t.id];
+    if (r.kids.length) continue;
+    if (t.milestone) t.dur = 0; else t.dur = Math.max(1, Math.round(t.dur || 1));
+    r.es = wi(snap(t.start)); r.ef = r.es + t.dur; t.start = wd(r.es);
+  }
+  rollup();
+  if (P.auto) {
+    for (let pass = 0; pass < tasks.length + 2; pass++) {
+      let changed = false;
+      for (const t of tasks) {
+        const r = R[t.id]; if (r.kids.length || !t.deps.length) continue;
+        const c = constraint(r);
+        if (c > r.es) { const d = r.ef - r.es; r.es = c; r.ef = c + d; t.start = wd(c); changed = true; }
+      }
+      rollup();
+      if (!changed) break;
+    }
+  }
+  cpm();
+}
+function rollup() {
+  const tasks = T();
+  for (let i = tasks.length - 1; i >= 0; i--) {
+    const t = tasks[i], r = R[t.id];
+    if (!r.kids.length) { const w = t.milestone ? 0 : r.ef - r.es; r.w = w; r.pw = w * (t.progress || 0) / 100; r.cnt = 1; r.done = (t.progress || 0) >= 100 ? 1 : 0; r.qp = +t.qp || 0; r.qe = qExec(t); r.unit = t.unit || ''; continue; }
+    let es = Infinity, ef = -Infinity, w = 0, pw = 0, cnt = 0, done = 0, qp = 0, qe = 0, units = new Set();
+    for (const k of r.kids) { const c = R[k]; es = Math.min(es, c.es); ef = Math.max(ef, c.ef); w += c.w; pw += c.pw; cnt += c.cnt; done += c.done; qp += c.qp; qe += c.qe; if (c.qp) units.add(c.unit); }
+    r.qp = qp; r.qe = qe; r.unit = units.size === 1 ? [...units][0] : (units.size ? '*' : '');
+    r.es = es; r.ef = ef; r.w = w; r.pw = pw; r.cnt = cnt; r.done = done;
+    t.progress = w ? Math.round(pw / w * 100) : (cnt ? Math.round(done / cnt * 100) : 0);
+    t.start = wd(es); t.dur = ef - es; t.milestone = false;
+  }
+}
+function constraint(r) {
+  let c = -Infinity; const dur = r.ef - r.es;
+  for (const d of r.t.deps) {
+    const p = R[d.id]; if (!p) continue; const lag = +d.lag || 0;
+    if (d.type === 'SS') c = Math.max(c, p.es + lag);
+    else if (d.type === 'FF') c = Math.max(c, p.ef + lag - dur);
+    else if (d.type === 'SF') c = Math.max(c, p.es + lag - dur);
+    else c = Math.max(c, p.ef + lag);
+  }
+  return c;
+}
+function cpm() {
+  const tasks = T(); let end = -Infinity;
+  for (const t of tasks) end = Math.max(end, R[t.id].ef);
+  for (const t of tasks) { const r = R[t.id]; r.lf = end; r.ls = end - (r.ef - r.es); }
+  for (let pass = 0; pass < tasks.length + 2; pass++) {
+    let ch = false;
+    for (const t of tasks) {
+      const s = R[t.id]; if (s.kids.length) continue;
+      for (const d of t.deps) {
+        const p = R[d.id]; if (!p || p.kids.length) continue;
+        const lag = +d.lag || 0, dp = p.ef - p.es; let lf;
+        if (d.type === 'SS') lf = s.ls - lag + dp; else if (d.type === 'FF') lf = s.lf - lag; else if (d.type === 'SF') lf = s.lf - lag + dp; else lf = s.ls - lag;
+        if (lf < p.lf) { p.lf = lf; p.ls = lf - dp; ch = true; }
+      }
+    }
+    if (!ch) break;
+  }
+  for (const t of tasks) { const r = R[t.id]; r.float = r.lf - r.ef; r.crit = !r.kids.length && r.float <= 0; }
+  for (let i = tasks.length - 1; i >= 0; i--) { const r = R[tasks[i].id]; if (r.kids.length) { r.float = Math.min(...r.kids.map(k => R[k].float)); r.crit = false; } }
+  R.__end = end;
+}
+function taskCost(id) {
+  const r = R[id]; if (!r) return 0;
+  if (r.kids.length) return r.kids.reduce((s, k) => s + taskCost(k), 0);
+  const t = r.t, d = r.ef - r.es;
+  return (+t.cost || 0) + (t.res || []).reduce((s, a) => { const rs = P.resources.find(x => x.id === a.id); return s + (rs ? d * (P.hpd || 8) * (a.u ?? 100) / 100 * (+rs.rate || 0) : 0); }, 0);
+}
+function predText(t) {
+  return (t.deps || []).map(d => { const p = R[d.id]; if (!p) return ''; const lag = +d.lag || 0;
+    return p.wbs + (d.type !== 'FS' || lag ? d.type : '') + (lag ? (lag > 0 ? '+' : '') + lag : ''); }).filter(Boolean).join(', ');
+}
+function reaches(fromId, toId) { // ¿existe camino de dependencias fromId → ... → toId?
+  const succ = {}; T().forEach(t => t.deps.forEach(d => (succ[d.id] = succ[d.id] || []).push(t.id)));
+  const seen = new Set(), st = [fromId];
+  while (st.length) { const x = st.pop(); if (x === toId) return true; if (seen.has(x)) continue; seen.add(x); (succ[x] || []).forEach(y => st.push(y)); }
+  return false;
+}
+function isAncestor(a, b) { let x = byId(b); while (x && x.parent) { if (x.parent === a) return true; x = byId(x.parent); } return false; }
+function canLink(pred, succ) {
+  if (pred === succ) return 'Una tarea no puede depender de sí misma.';
+  if (isSum(succ)) return 'Las dependencias se asignan a tareas, no a fases resumen.';
+  if (isAncestor(pred, succ) || isAncestor(succ, pred)) return 'No se puede enlazar una fase con sus propias tareas.';
+  if (reaches(succ, pred)) return 'Ese vínculo crearía una dependencia circular.';
+  const s = byId(succ); if (s.deps.some(d => d.id === pred)) return 'Ese vínculo ya existe.';
+  return null;
+}
+function addDep(pred, succ, type = 'FS', lag = 0) {
+  if (ALL()) return mutate(() => { });
+  const err = canLink(pred, succ); if (err) { toast(err); return false; }
+  mutate(() => byId(succ).deps.push({ id: pred, type, lag }));
+  toast(`Dependencia ${DEPT[type]} creada`); return true;
+}
+
+/* ---------- persistencia / deshacer ---------- */
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE));
+    if (d && d.projects && d.projects.length) {
+      const i = d.projects.findIndex(p => (p.name === 'Ejemplo · Construcción de vivienda' || p.name === 'Plantilla de proyecto') && !p.updated);
+      if (i >= 0) { const s = sampleProject(); if (d.current === d.projects[i].id) d.current = s.id; d.projects[i] = s; }
+      return d;
+    }
+  } catch (e) { }
+  const s = sampleProject(); return { projects: [s], current: s.id, ui: {} };
+}
+let saveT;
+function save() {
+  DB.ui = { q: 1, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  $('#saveState').textContent = 'Guardando…';
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    try { localStorage.setItem(STORE, JSON.stringify(DB)); $('#saveState').textContent = 'Guardado ' + new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }); }
+    catch (e) { $('#saveState').textContent = 'Error al guardar'; toast('No se pudo guardar en el navegador. Exporte un respaldo JSON.'); }
+  }, 250);
+}
+const ALLID = '__all__', ALL = () => P && P.id === ALLID;
+function mutate(fn, keepView) {
+  if (ALL()) { toast('La vista consolidada es de solo lectura. Elija un proyecto en el árbol (o doble clic en la tarea) para editar.'); render(); return; }
+  UNDO.push(JSON.stringify(P)); if (UNDO.length > 100) UNDO.shift(); REDO.length = 0;
+  fn(); P.updated = Date.now(); compute(); save(); render(keepView);
+}
+function swapP(json) { const np = JSON.parse(json); const i = DB.projects.findIndex(p => p.id === P.id); DB.projects[i] = np; P = np; buildCal(); compute(); save(); render(); }
+function undo() { if (!UNDO.length) return toast('Nada que deshacer'); REDO.push(JSON.stringify(P)); swapP(UNDO.pop()); }
+function redo() { if (!REDO.length) return toast('Nada que rehacer'); UNDO.push(JSON.stringify(P)); swapP(REDO.pop()); }
+
+/* ---------- operaciones de estructura ---------- */
+function subtreeEnd(i) { const tasks = T(), lvl = R[tasks[i].id].lvl; let j = i + 1; while (j < tasks.length && R[tasks[j].id].lvl > lvl) j++; return j; }
+function idx(id) { return T().findIndex(t => t.id === id); }
+function addTask(milestone) {
+  if (ALL()) return mutate(() => { });
+  let t;
+  mutate(() => {
+    const sel = UI.sel && byId(UI.sel);
+    const base = { start: P.start, milestone: !!milestone, dur: milestone ? 0 : (P.defDur || 3), name: milestone ? 'Nuevo hito' : 'Nueva tarea' };
+    if (sel) {
+      const r = R[sel.id];
+      base.parent = sel.parent; base.start = r.kids.length ? wd(r.es) : (milestone ? endDay(r) : wd(r.ef));
+      if (r.kids.length && !sel.collapsed && UI.addInside !== false) { // dentro de la fase seleccionada, al final
+        base.parent = sel.id; base.start = wd(r.ef - 1);
+      }
+      t = newTask(base);
+      const i = idx(sel.id); T().splice(subtreeEnd(i), 0, t);
+    } else { t = newTask(base); T().push(t); }
+    UI.sel = t.id;
+  });
+  scrollToRow(t.id); editCell(t.id, 'name');
+}
+function prevSibling(t) { const tasks = T(); for (let i = idx(t.id) - 1; i >= 0; i--) { if (tasks[i].parent === t.parent) return tasks[i]; if (R[tasks[i].id].lvl < R[t.id].lvl) return null; } return null; }
+function nextSibling(t) { const tasks = T(); const j = subtreeEnd(idx(t.id)); return tasks[j] && tasks[j].parent === t.parent ? tasks[j] : null; }
+function indent() {
+  const t = UI.sel && byId(UI.sel); if (!t) return toast('Seleccione una tarea');
+  const p = prevSibling(t); if (!p) return toast('No hay una tarea superior a la cual subordinarla');
+  mutate(() => { t.parent = p.id; p.collapsed = false; if (!R[p.id].kids.length) { p.res = []; } });
+}
+function outdent() {
+  const t = UI.sel && byId(UI.sel); if (!t || !t.parent) return toast('La tarea ya está en el primer nivel');
+  mutate(() => {
+    const tasks = T(), i = idx(t.id), j = subtreeEnd(i), block = tasks.splice(i, j - i);
+    const pi = idx(t.parent), pe = subtreeEnd(pi);
+    t.parent = byId(t.parent).parent; tasks.splice(pe, 0, ...block);
+  });
+}
+function moveRow(dir) {
+  const t = UI.sel && byId(UI.sel); if (!t) return;
+  const o = dir < 0 ? prevSibling(t) : nextSibling(t); if (!o) return;
+  mutate(() => {
+    const tasks = T(); const a = dir < 0 ? o : t, b = dir < 0 ? t : o;
+    const ai = idx(a.id), ae = subtreeEnd(ai), be = subtreeEnd(ae);
+    const A = tasks.slice(ai, ae), B = tasks.slice(ae, be);
+    tasks.splice(ai, be - ai, ...B, ...A);
+  });
+}
+function delTasks(id) {
+  if (ALL()) return mutate(() => { });
+  id = id || UI.sel; const t = byId(id); if (!t) return toast('Seleccione una tarea');
+  const r = R[id]; if (r.kids.length && !confirm(`¿Eliminar la fase "${t.name}" y sus ${r.cnt} tareas?`)) return;
+  mutate(() => {
+    const tasks = T(), i = idx(id), j = subtreeEnd(i), gone = new Set(tasks.slice(i, j).map(x => x.id));
+    const vis = visibleRows(); const vi = vis.findIndex(x => x.id === id);
+    tasks.splice(i, j - i);
+    tasks.forEach(x => x.deps = x.deps.filter(d => !gone.has(d.id)));
+    const nx = vis.slice(vi + 1).find(x => !gone.has(x.id)) || vis.slice(0, vi).reverse().find(x => !gone.has(x.id));
+    UI.sel = nx ? nx.id : null; if (gone.has(UI.drawer)) UI.drawer = null;
+  });
+}
+const qExec = t => (t.log || []).reduce((s, x) => s + (+x.q || 0), 0);
+const fmtQ = v => (Math.round(v * 100) / 100).toLocaleString('es-CO');
+function logProgress(t) { const d = todayDay(); t.plog = (t.plog || []).filter(x => x.d !== d); t.plog.push({ d, p: t.progress }); t.plog.sort((a, b) => a.d - b.d); }
+function addExec(t, q, d) { // registra cantidad ejecutada (delta) en una fecha y sincroniza el avance
+  if (!q) return; (t.log = t.log || []).push({ d: d ?? todayDay(), q: +q }); t.log.sort((a, b) => a.d - b.d); syncQtyProgress(t);
+}
+function syncQtyProgress(t) { if (+t.qp > 0) { setProgress(t, Math.min(100, qExec(t) / t.qp * 100), true); } }
+function setProgress(t, v, fromQty) {
+  v = clamp(Math.round(v), 0, 100);
+  if (!fromQty && +t.qp > 0) { const want = t.qp * v / 100, d = want - qExec(t); if (Math.abs(d) > 1e-9) { (t.log = t.log || []).push({ d: todayDay(), q: d }); } }
+  t.progress = v; logProgress(t);
+  if (t.progress >= 100) t.status = 'done';
+  else if (t.progress > 0 && (t.status === 'todo' || t.status === 'done')) t.status = 'doing';
+  else if (t.progress === 0 && t.status === 'done') t.status = 'todo';
+}
+function setPredText(t, v) {
+  const out = [];
+  for (const tok of String(v).split(/[,;]/).map(s => s.trim()).filter(Boolean)) {
+    const m = tok.toUpperCase().replace(/\s/g, '').match(/^([\d.]+?)(FS|SS|FF|SF|FC|CC|II|FF)?([+-]\d+)?D?$/);
+    if (!m) { toast(`No entiendo "${tok}". Use p. ej. 3, 2.1FS+2, 4SS`); continue; }
+    const typ = { FC: 'FS', CC: 'SS', II: 'SS' }[m[2]] || m[2] || 'FS';
+    const p = Object.values(R).find(r => r && r.wbs === m[1]); if (!p) { toast(`No existe la tarea ${m[1]}`); continue; }
+    const old = t.deps; t.deps = out.slice(); const err = canLink(p.t.id, t.id); t.deps = old;
+    if (err) { toast(err); continue; }
+    out.push({ id: p.t.id, type: typ, lag: m[3] ? parseInt(m[3]) : 0 });
+  }
+  t.deps = out;
+}
+function applyField(id, f, v) {
+  mutate(() => {
+    const t = byId(id), r = R[id];
+    if (f === 'name') t.name = v.trim() || t.name;
+    else if (f === 'start') { const d = toDay(v); if (d != null) t.start = snap(d); }
+    else if (f === 'end') { const d = toDay(v); if (d != null) { if (t.milestone) t.start = snap(d); else t.dur = Math.max(1, CAL.pre[d + 1 - BASE_DAY] - wi(snap(t.start))); } }
+    else if (f === 'dur') { const n = parseFloat(String(v).replace(',', '.')); if (n === 0) { t.milestone = true; t.dur = 0; } else if (n > 0) { t.milestone = false; t.dur = Math.round(n); } }
+    else if (f === 'prog') setProgress(t, parseFloat(v) || 0);
+    else if (f === 'pred') setPredText(t, v);
+    else if (f === 'qp') { t.qp = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0); syncQtyProgress(t); }
+    else if (f === 'qe') { const n = parseFloat(String(v).replace(',', '.')); if (!isNaN(n)) { if (!(+t.qp > 0)) toast('Defina primero la cantidad programada para calcular el avance'); addExec(t, n - qExec(t)); } }
+  });
+}
+
+/* ---------- vista ---------- */
+function visibleRows() {
+  const f = UI.filter.trim().toLowerCase(); let keep = null;
+  if (f) { keep = new Set(); T().forEach(t => { if (t.name.toLowerCase().includes(f) || R[t.id].wbs.startsWith(f)) { let x = t; while (x) { keep.add(x.id); x = x.parent && byId(x.parent); } } }); }
+  const out = [];
+  for (const t of T()) {
+    if (keep) { if (keep.has(t.id)) out.push(t); continue; }
+    let p = t.parent, hid = false; while (p) { const pt = byId(p); if (pt.collapsed) { hid = true; break; } p = pt.parent; }
+    if (!hid) out.push(t);
+  }
+  return out;
+}
+function render(keepView) {
+  $('#projName').textContent = ALL() ? (inAll().length === DB.projects.length ? 'Todos los proyectos (consolidado)' : `Consolidado: ${inAll().length} proyectos`) : P.name; renderTree();
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === UI.view));
+  renderToolbar();
+  if (UI.view === 'res') UI.view = 'kpi';
+  const v = UI.view;
+  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else renderDash();
+  renderDrawer();
+}
+function uiMut(fn) { if (ALL()) { fn(); compute(); render(); } else mutate(fn); }
+function setView(v) { UI.view = v; mountView(); render(); save(); }
+
+/* ---------- barra de herramientas ---------- */
+function renderToolbar() {
+  const tb = $('#toolbar'), v = UI.view, s = !!UI.sel && !!byId(UI.sel);
+  let h = '';
+  if (ALL()) h += `<span class="tag" style="background:#e0f2fe;color:#075985">Consolidado · solo lectura</span><span class="sep"></span>`;
+  if ((v === 'gantt' || v === 'board') && !ALL()) {
+    h += `<button class="tb add" data-a="add">${ic('plus')} Tarea</button><button class="tb" data-a="addms" title="Nuevo hito">${ic('ms')} Hito</button><span class="sep"></span>`;
+  }
+  if (v === 'gantt' && !ALL()) {
+    h += `<button class="tb" data-a="outdent" title="Subir de nivel (Shift+Tab)" ${s ? '' : 'disabled'}>${ic('outdent')}</button>
+      <button class="tb" data-a="indent" title="Bajar de nivel / subordinar (Tab)" ${s ? '' : 'disabled'}>${ic('indent')}</button>
+      <button class="tb" data-a="up" title="Mover arriba (Alt+↑)" ${s ? '' : 'disabled'}>${ic('up')}</button>
+      <button class="tb" data-a="down" title="Mover abajo (Alt+↓)" ${s ? '' : 'disabled'}>${ic('down')}</button>
+      <button class="tb" data-a="del" title="Eliminar (Supr)" ${s ? '' : 'disabled'}>${ic('trash')}</button><span class="sep"></span>`;
+  }
+  h += `<button class="tb" data-a="undo" title="Deshacer (Ctrl+Z)" ${UNDO.length ? '' : 'disabled'}>${ic('undo')}</button>
+    <button class="tb" data-a="redo" title="Rehacer (Ctrl+Y)" ${REDO.length ? '' : 'disabled'}>${ic('redo')}</button>`;
+  if (v === 'gantt' || v === 'board') h += `<span class="sep"></span><label class="search">${ic('search')}<input id="q" placeholder="Buscar tarea…" value="${esc(UI.filter)}"></label>`;
+  if (v === 'gantt') {
+    h += `<span class="sep"></span><button class="tb" data-a="expand" title="Expandir todo">${ic('expand')}</button><button class="tb" data-a="collapse" title="Contraer todo">${ic('collapse')}</button>
+      <span class="grow"></span>
+      <label class="chk" title="Resaltar tareas sin holgura"><input type="checkbox" data-t="showCrit" ${UI.showCrit ? 'checked' : ''}> Crítica</label>
+      <label class="chk" title="Mostrar línea base guardada"><input type="checkbox" data-t="showBase" ${UI.showBase ? 'checked' : ''}> Línea base</label>
+      <button class="tb" data-a="baseline" title="Guardar o borrar línea base">▾</button>
+      <label class="chk" title="Mover automáticamente las tareas sucesoras al cambiar fechas"><input type="checkbox" data-t="auto" ${P.auto ? 'checked' : ''}> Auto</label>
+      <span class="sep"></span>
+      <div class="seg">${Object.entries(ZOOMS).map(([k, z]) => `<button data-zoom="${k}" class="${P.zoom === k ? 'on' : ''}">${z.l}</button>`).join('')}</div>
+      <button class="tb" data-a="today" title="Ir a hoy">${ic('today')}</button>
+      <button class="tb" data-a="fit" title="Ajustar el proyecto a la pantalla">${ic('fit')}</button>`;
+  }
+  if (v === 'geo') h += `<span class="sep"></span><button class="tb" data-a="geofit" title="Ajustar el mapa a las tareas">${ic('fit')} Ajustar</button><span class="grow"></span><button class="btn" data-a="geokml" title="Para Google Earth / Google My Maps">KML</button><button class="btn" data-a="geocsv">Excel (CSV)</button>`;
+  tb.innerHTML = h;
+  const q = $('#q', tb); if (q) q.oninput = () => { UI.filter = q.value; render(); const n = $('#q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  const dr = $('#drawer'); dr.style.top = (tb.getBoundingClientRect().bottom) + 'px';
+}
+function onToolbar(e) {
+  const b = e.target.closest('[data-a],[data-zoom],[data-t]'); if (!b) return;
+  if (b.dataset.zoom) { P.zoom = b.dataset.zoom; if (ALL()) DB.allZoom = P.zoom; save(); const c = centerDay(); render(); scrollToDay(c, true); return; }
+  if (b.dataset.t) {
+    if (e.type !== 'change') return;
+    const k = b.dataset.t;
+    if (k === 'auto') { mutate(() => { P.auto = b.checked; }); toast(P.auto ? 'Auto-programación activada: las sucesoras se ajustan solas' : 'Auto-programación desactivada'); }
+    else { UI[k] = b.checked; save(); render(); }
+    return;
+  }
+  if (e.type === 'change') return;
+  const a = b.dataset.a;
+  ({ add: () => addTask(false), addms: () => addTask(true), indent, outdent, up: () => moveRow(-1), down: () => moveRow(1), del: () => delTasks(),
+    undo, redo, today: () => scrollToDay(todayDay(), true), fit: fitProject, baseline: () => baselineMenu(b),
+    geofit: geoFit, geokml: geoKML, geocsv: geoCSV,
+    expand: () => uiMut(() => T().forEach(t => t.collapsed = false)), collapse: () => uiMut(() => T().forEach(t => { if (R[t.id].kids.length) t.collapsed = true; })) }[a] || (() => { }))();
+}
+
+/* ---------- Gantt ---------- */
+function mountView() {
+  const m = $('#main');
+  if (UI.view === 'gantt') {
+    m.innerHTML = `<div class="gantt"><div class="grid" id="grid"><div class="g-head" id="ghead"></div><div class="g-body" id="gbody"></div></div>
+      <div class="splitter" id="split"></div>
+      <div class="chart"><div class="c-head" id="chead"><div class="c-head-in" id="cheadin"></div></div><div class="c-body" id="cbody"><div class="c-canvas" id="ccanvas"></div></div></div></div>`;
+    const gb = $('#gbody'), cb = $('#cbody'), ch = $('#chead');
+    let lock = false;
+    gb.addEventListener('scroll', () => { if (lock) { lock = false; return; } lock = true; cb.scrollTop = gb.scrollTop; });
+    cb.addEventListener('scroll', () => { ch.scrollLeft = cb.scrollLeft; if (gb.scrollTop !== cb.scrollTop) { lock = true; gb.scrollTop = cb.scrollTop; } hideTip(); });
+    gb.addEventListener('wheel', e => { if (!e.shiftKey) { cb.scrollTop += e.deltaY; e.preventDefault(); } }, { passive: false });
+    gb.addEventListener('click', onGridClick); gb.addEventListener('dblclick', onGridDbl);
+    cb.addEventListener('pointerdown', onChartDown); cb.addEventListener('dblclick', onChartDbl);
+    cb.addEventListener('click', onDepClick);
+    $('#split').addEventListener('pointerdown', onSplit);
+  } else m.innerHTML = '';
+  if (GEO.map) { GEO.map.remove(); GEO.map = null; } GEO.pick = null;
+}
+function colTpl() { const ws = COLS.map(c => c.k === 'name' ? 'minmax(200px,1fr)' : c.w + 'px'); return ws.join(' '); }
+const colMin = () => COLS.reduce((s, c) => s + (c.k === 'name' ? 200 : c.w), 0);
+function renderGantt() {
+  if (!$('#gbody')) mountView();
+  const grid = $('#grid'); grid.style.width = Math.min(UI.gridW, Math.max(260, $('#main').clientWidth - 280)) + 'px';
+  const tpl = colTpl(); $('#ghead').style.minWidth = $('#gbody').style.minWidth = colMin() + 'px';
+  $('#ghead').style.gridTemplateColumns = tpl;
+  $('#ghead').innerHTML = COLS.map(c => `<div class="${c.k === 'dur' || c.k === 'prog' ? 'num' : ''}">${c.t}</div>`).join('');
+  const rows = visibleRows();
+  let g = '';
+  for (const t of rows) {
+    const r = R[t.id], sum = r.kids.length > 0;
+    g += `<div class="row ${UI.sel === t.id ? 'sel' : ''} ${sum ? 'sum' : ''}" data-id="${t.id}" style="grid-template-columns:${tpl}">
+      <div class="c wbs">${r.wbs}</div>
+      <div class="c name" style="padding-left:${6 + r.lvl * 18}px">${sum ? `<span class="tog" data-tog>${t.collapsed ? '▶' : '▼'}</span>` : '<span class="tog"></span>'}${t.milestone ? '<span class="mi">◆</span>' : ''}<span class="nm" data-f="name" title="${esc(t.name)}">${esc(t.name)}</span><button class="open" data-open title="Detalles">···</button></div>
+      <div class="c ${sum ? 'dim' : ''}" data-f="start">${fmtD(startDay(r))}</div>
+      <div class="c ${sum ? 'dim' : ''}" data-f="end">${fmtD(endDay(r))}</div>
+      <div class="c num ${sum ? 'dim' : ''}" data-f="dur">${t.milestone ? '0' : durOf(r)}d</div>
+      <div class="c" data-f="prog"><span class="pbar"><i style="width:${t.progress}%"></i></span>${t.progress}%</div>
+      <div class="c num ${sum ? 'dim' : ''}" data-f="qp" title="${esc(r.unit === '*' ? 'Unidades mixtas' : r.unit)}">${r.qp ? fmtQ(r.qp) + (r.unit && r.unit !== '*' ? ' ' + esc(r.unit) : '') : ''}</div>
+      <div class="c num ${sum ? 'dim' : ''}" data-f="qe">${r.qp || r.qe ? fmtQ(r.qe) : ''}</div>
+      <div class="c ${sum ? 'dim' : ''}" data-f="pred">${esc(predText(t))}</div></div>`;
+  }
+  g += `<div class="add-row" data-addrow>+ Agregar tarea</div>`;
+  $('#gbody').innerHTML = g;
+  renderChart(rows);
+}
+function computeRange() {
+  let a = Infinity, b = -Infinity;
+  for (const t of T()) { const r = R[t.id]; a = Math.min(a, startDay(r)); b = Math.max(b, endDay(r)); }
+  if (P.baseline) for (const k in P.baseline.tasks) { const x = P.baseline.tasks[k]; a = Math.min(a, x.s); b = Math.max(b, x.e); }
+  if (!isFinite(a)) { a = P.start; b = P.start + 60; }
+  const tdy = todayDay(); a = Math.min(a, tdy); b = Math.max(b, tdy);
+  const z = P.zoom, pad = { day: 10, week: 21, month: 60, quarter: 120 }[z];
+  a -= pad; b += pad * 3;
+  if (z === 'day' || z === 'week') a -= (dow(a) + 6) % 7; else { const [y, m] = ymd(a); a = z === 'month' ? dayOf(y, m, 1) : dayOf(y, Math.floor(m / 3) * 3, 1); }
+  const minSpan = Math.ceil(($('#cbody')?.clientWidth || 1200) / ZOOMS[z].ppd) + 7;
+  if (b - a < minSpan) b = a + minSpan;
+  return { a, b };
+}
+function unitNext(d, u) {
+  const [y, m] = ymd(d);
+  if (u === 'day') return d + 1; if (u === 'week') return d - ((dow(d) + 6) % 7) + 7;
+  if (u === 'month') return dayOf(y, m + 1, 1); if (u === 'quarter') return dayOf(y, Math.floor(m / 3) * 3 + 3, 1); return dayOf(y + 1, 0, 1);
+}
+function unitLabel(d, u, top) {
+  const [y, m, dd] = ymd(d);
+  if (u === 'day') return `${dd}<small>${DOWL[dow(d)]}</small>`;
+  if (u === 'week') return `${dd} ${MONTHS[m]}<small>S${isoWeek(d)}</small>`;
+  if (u === 'month') return top ? `${MONTHS_L[m]} ${y}` : MONTHS[m];
+  if (u === 'quarter') return `T${Math.floor(m / 3) + 1}`;
+  return String(y);
+}
+function renderChart(rows) {
+  const z = P.zoom, ppd = ZOOMS[z].ppd; RANGE = computeRange(); const { a, b } = RANGE;
+  const W = (b - a) * ppd, H = Math.max(rows.length * RH + RH, ($('#cbody').clientHeight || 400) - 2);
+  const units = { day: ['month', 'day'], week: ['month', 'week'], month: ['year', 'month'], quarter: ['year', 'quarter'] }[z];
+  const tdy = todayDay();
+  let hh = '';
+  for (const [li, u] of units.entries()) {
+    for (let d = a; d < b;) {
+      const n = Math.min(unitNext(d, u), b), x = (d - a) * ppd, w = (n - d) * ppd;
+      const cls = li ? 'bot' + (u === 'day' && !CAL.isWork(d) ? ' nwk' : '') + (u === 'day' && d === tdy ? ' tdy' : '') : 't1';
+      hh += `<div class="hu ${cls}" style="left:${x}px;width:${w}px">${unitLabel(d, u, li === 0)}</div>`; d = n;
+    }
+  }
+  const hin = $('#cheadin'); hin.style.width = W + 'px'; hin.innerHTML = hh;
+  let c = '';
+  if (z === 'day' || z === 'week') for (let d = a; d < b; d++) if (!CAL.isWork(d)) c += `<div class="nw" style="left:${(d - a) * ppd}px;width:${ppd}px"></div>`;
+  const si = rows.findIndex(t => t.id === UI.sel); if (si >= 0) c += `<div class="rowsel" style="top:${si * RH}px"></div>`;
+  if (tdy >= a && tdy < b) c += `<div class="todayl" style="left:${(tdy - a) * ppd + (z === 'day' ? ppd / 2 : 0)}px" title="Hoy"></div>`;
+  const pos = {};
+  rows.forEach((t, i) => {
+    const r = R[t.id], sd = startDay(r), ed = endDay(r), y = i * RH;
+    const crit = UI.showCrit && r.crit ? 'crit' : '', sel = UI.sel === t.id ? 'sel' : '';
+    const bl = UI.showBase && P.baseline && P.baseline.tasks[t.id];
+    if (t.milestone) {
+      const cx = (sd - a) * ppd + (ppd >= 20 ? ppd / 2 : 0);
+      c += `<div class="bar ms ${crit} ${sel} ${t.progress >= 100 ? 'done' : ''}" data-id="${t.id}" style="left:${cx - 9}px;top:${y + 8}px;--c:#7c3aed"><div class="dot dot-l"></div><div class="dot dot-r"></div></div>`;
+      c += `<div class="blabel" style="left:${cx + 16}px;top:${y + 7}px">${esc(t.name)}<small>${fmtL(sd)}</small></div>`;
+      pos[t.id] = { l: cx - 2, r: cx + 2, y: y + RH / 2 };
+      if (bl) c += `<div class="bl ms" style="left:${(bl.s - a) * ppd + (ppd >= 20 ? ppd / 2 : 0) - 4}px;top:${y + RH - 9}px"></div>`;
+      return;
+    }
+    const x = (sd - a) * ppd, w = Math.max((ed + 1 - sd) * ppd, 6), sum = r.kids.length > 0;
+    const col = t.color || (sum ? '#334155' : '#14b8a6');
+    if (sum) {
+      c += `<div class="bar sum ${sel}" data-id="${t.id}" style="left:${x}px;top:${y + 9}px;width:${w}px;--c:${col}"><div class="prog" style="width:${t.progress}%"></div><div class="dot dot-l"></div><div class="dot dot-r"></div></div>`;
+      c += `<div class="blabel" style="left:${x + w + 10}px;top:${y + 5}px;font-weight:600">${esc(t.name)}<small>${t.progress}%</small></div>`;
+      pos[t.id] = { l: x, r: x + w, y: y + 15 };
+    } else {
+      c += `<div class="bar ${crit} ${sel}" data-id="${t.id}" style="left:${x}px;top:${y + 7}px;width:${w}px;--c:${col}"><div class="prog" style="width:${t.progress}%"></div>${w > 44 ? `<span class="pt">${t.progress}%</span>` : ''}
+        <div class="h h-l"></div><div class="h h-r"></div><div class="dot dot-l"></div><div class="dot dot-r"></div><div class="h-p" style="left:${t.progress}%"></div></div>`;
+      c += `<div class="blabel" style="left:${x + w + 10}px;top:${y + 7}px">${esc(t.name)}</div>`;
+      pos[t.id] = { l: x, r: x + w, y: y + RH / 2 };
+    }
+    if (bl) c += `<div class="bl" style="left:${(bl.s - a) * ppd}px;width:${Math.max((bl.e + 1 - bl.s) * ppd, 3)}px;top:${y + RH - 7}px" title="Línea base: ${fmtD(bl.s)} – ${fmtD(bl.e)}"></div>`;
+  });
+  // dependencias
+  let s = `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#94a3b8"/></marker>
+    <marker id="arrc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e11d48"/></marker></defs>`;
+  for (const t of rows) for (const d of t.deps) {
+    const A = pos[d.id], B = pos[t.id]; if (!A || !B) continue;
+    const sx = d.type[0] === 'F' ? 1 : -1, tS = d.type[1] === 'S';
+    const x1 = sx > 0 ? A.r : A.l, y1 = A.y, x2 = tS ? B.l : B.r, y2 = B.y;
+    const ex = x1 + sx * 10, nx = x2 + (tS ? -10 : 10), ym = y2 + (y1 < y2 ? -RH / 2 : RH / 2);
+    let p;
+    if (d.type === 'FF') p = `M${x1} ${y1}H${Math.max(ex, nx)}V${y2}H${x2}`;
+    else if (d.type === 'SS') p = `M${x1} ${y1}H${Math.min(ex, nx)}V${y2}H${x2}`;
+    else if (d.type === 'FS' && nx >= ex) p = `M${x1} ${y1}H${ex}V${y2}H${x2}`;
+    else if (d.type === 'SF' && nx <= ex) p = `M${x1} ${y1}H${ex}V${y2}H${x2}`;
+    else p = `M${x1} ${y1}H${ex}V${ym}H${nx}V${y2}H${x2}`;
+    const cr = UI.showCrit && R[d.id].crit && R[t.id].crit;
+    s += `<path class="hit" d="${p}" data-s="${t.id}" data-p="${d.id}"/><path class="l ${cr ? 'crit' : ''}" d="${p}" marker-end="url(#${cr ? 'arrc' : 'arr'})"/>`;
+  }
+  s += `<line class="tmp" id="tmpl" x1="0" y1="0" x2="0" y2="0" style="display:none"/>`;
+  c += `<svg class="deps" id="deps" width="${W}" height="${H}">${s}</svg>`;
+  const cv = $('#ccanvas'); cv.style.width = W + 'px'; cv.style.height = H + 'px'; cv.innerHTML = c;
+}
+function centerDay() { const cb = $('#cbody'); if (!cb || !RANGE) return todayDay(); return RANGE.a + Math.round((cb.scrollLeft + cb.clientWidth / 2) / ZOOMS[P.zoom].ppd); }
+function scrollToDay(d, center) {
+  const cb = $('#cbody'); if (!cb || !RANGE) return; const ppd = ZOOMS[P.zoom].ppd;
+  cb.scrollLeft = Math.max(0, (d - RANGE.a) * ppd - (center ? cb.clientWidth / 2 : 40));
+}
+function scrollToRow(id) {
+  const cb = $('#cbody'); if (!cb) return; const i = visibleRows().findIndex(t => t.id === id); if (i < 0) return;
+  const y = i * RH; if (y < cb.scrollTop) cb.scrollTop = y; else if (y + RH > cb.scrollTop + cb.clientHeight - 20) cb.scrollTop = y - cb.clientHeight + RH * 3;
+  const r = R[id]; const x = (startDay(r) - RANGE.a) * ZOOMS[P.zoom].ppd;
+  if (x < cb.scrollLeft || x > cb.scrollLeft + cb.clientWidth - 100) cb.scrollLeft = Math.max(0, x - 80);
+}
+function fitProject() {
+  const ts = T(); if (!ts.length) return;
+  let a = Infinity, b = -Infinity; ts.forEach(t => { const r = R[t.id]; a = Math.min(a, startDay(r)); b = Math.max(b, endDay(r)); });
+  const w = ($('#cbody').clientWidth || 900) - 80, span = b - a + 1;
+  P.zoom = Object.keys(ZOOMS).find(k => span * ZOOMS[k].ppd <= w) || 'quarter';
+  save(); render(); scrollToDay(a);
+}
+
+/* --- grilla: clics y edición --- */
+function select(id, scroll) {
+  UI.sel = id;
+  $$('.row.sel').forEach(r => r.classList.remove('sel')); const row = $(`.row[data-id="${id}"]`); if (row) row.classList.add('sel');
+  $$('.bar.sel').forEach(r => r.classList.remove('sel')); const bar = $(`.bar[data-id="${id}"]`); if (bar) bar.classList.add('sel');
+  const rs = $('.rowsel'), i = visibleRows().findIndex(t => t.id === id);
+  if (rs && i >= 0) rs.style.top = i * RH + 'px'; else if (UI.view === 'gantt' && i >= 0) { const d = document.createElement('div'); d.className = 'rowsel'; d.style.top = i * RH + 'px'; $('#ccanvas').prepend(d); }
+  if (UI.drawer && UI.drawer !== id) { UI.drawer = id; renderDrawer(); }
+  renderToolbar();
+  if (scroll) scrollToRow(id);
+}
+function onGridClick(e) {
+  if (e.target.closest('[data-addrow]')) { UI.sel = null; return addTask(false); }
+  const row = e.target.closest('.row'); if (!row) return; const id = row.dataset.id;
+  if (e.target.closest('[data-tog]')) { const t = byId(id); t.collapsed = !t.collapsed; save(); render(); return; }
+  if (e.target.closest('[data-open]')) { UI.sel = id; openDrawer(id); return; }
+  const cell = e.target.closest('[data-f]');
+  if (cell && UI.sel === id && cell.dataset.f === 'name' && !ALL()) return editCell(id, 'name');
+  select(id);
+}
+function onGridDbl(e) {
+  const row = e.target.closest('.row'); if (!row) return;
+  if (ALL()) return openDrawer(row.dataset.id); const cell = e.target.closest('[data-f]');
+  if (cell) editCell(row.dataset.id, cell.dataset.f); else openDrawer(row.dataset.id);
+}
+function editCell(id, f) {
+  const cell = $(`.row[data-id="${id}"] [data-f="${f}"]`); if (!cell) return;
+  const t = byId(id), r = R[id], sum = r.kids.length > 0;
+  if (sum && f !== 'name') return toast('Las fechas, duración y avance de una fase se calculan de sus tareas');
+  let val, type = 'text';
+  if (f === 'name') val = t.name;
+  else if (f === 'start') { val = iso(startDay(r)); type = 'date'; }
+  else if (f === 'end') { val = iso(endDay(r)); type = 'date'; }
+  else if (f === 'dur') { val = String(durOf(r)); type = 'number'; }
+  else if (f === 'prog') { val = String(t.progress); type = 'number'; }
+  else if (f === 'pred') val = predText(t);
+  else if (f === 'qp') { val = String(+t.qp || 0); type = 'number'; }
+  else if (f === 'qe') { val = String(qExec(t)); type = 'number'; }
+  const target = f === 'name' ? cell.parentElement : cell;
+  const inp = document.createElement('input'); inp.type = type; inp.value = val; inp.className = 'cell-ed';
+  if (type === 'number') { inp.min = 0; if (f === 'prog') inp.max = 100; }
+  if (f === 'pred') inp.placeholder = 'Ej: 2, 3.1FS+2';
+  if (f === 'name') { cell.replaceWith(inp); target.querySelector('.open')?.remove(); } else cell.replaceChildren(inp);
+  inp.focus(); if (inp.select) try { inp.select(); } catch (e) { }
+  let done = false;
+  const commit = ok => { if (done) return; done = true; if (ok && inp.value !== val) applyField(id, f, inp.value); else render(); };
+  inp.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); commit(true); if (f === 'name' && e.ctrlKey) addTask(false); }
+    else if (e.key === 'Escape') commit(false);
+    else if (e.key === 'Tab') {
+      e.preventDefault(); commit(true);
+      const ks = ['name', 'start', 'end', 'dur', 'prog', 'qp', 'qe', 'pred'], n = ks[(ks.indexOf(f) + (e.shiftKey ? -1 : 1) + ks.length) % ks.length];
+      setTimeout(() => editCell(id, n), 0);
+    }
+  });
+  inp.addEventListener('blur', () => commit(true));
+}
+
+/* --- diagrama: arrastrar, redimensionar, avance y vínculos --- */
+let DRAG = null;
+function chartPt(e) { const r = $('#ccanvas').getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+function onChartDown(e) {
+  if (e.button !== 0) return;
+  const bar = e.target.closest('.bar');
+  if (!bar) {
+    if (e.target.closest('path.hit')) return;
+    const p = chartPt(e), rows = visibleRows(), t = rows[Math.floor(p.y / RH)]; if (t) select(t.id); return;
+  }
+  const id = bar.dataset.id, r = R[id], t = r.t, cl = e.target.classList;
+  let mode = 'move';
+  if (cl.contains('dot')) mode = 'link'; else if (cl.contains('h-l')) mode = 'left'; else if (cl.contains('h-r')) mode = 'right'; else if (cl.contains('h-p')) mode = 'prog';
+  if (r.kids.length && mode !== 'link') mode = 'move';
+  e.preventDefault();
+  bar.setPointerCapture(e.pointerId);
+  const ppd = ZOOMS[P.zoom].ppd, p0 = chartPt(e);
+  DRAG = { mode, id, bar, x0: e.clientX, moved: false, sd: startDay(r), ed: endDay(r), es: r.es, ef: r.ef, left: bar.offsetLeft, width: bar.offsetWidth, ppd,
+    side: cl.contains('dot-l') ? 'S' : 'F', p0 };
+  if (mode === 'link') {
+    const l = $('#tmpl'), cx = DRAG.side === 'S' ? bar.offsetLeft : bar.offsetLeft + bar.offsetWidth, cy = bar.offsetTop + bar.offsetHeight / 2;
+    l.setAttribute('x1', cx); l.setAttribute('y1', cy); l.setAttribute('x2', cx); l.setAttribute('y2', cy); l.style.display = '';
+  }
+  bar.onpointermove = onChartMove; bar.onpointerup = onChartUp; bar.onpointercancel = onChartUp;
+}
+function onChartMove(e) {
+  const D = DRAG; if (!D) return;
+  const dx = e.clientX - D.x0; if (Math.abs(dx) > 3) D.moved = true; if (!D.moved && D.mode !== 'link') return;
+  const delta = Math.round(dx / D.ppd), bar = D.bar;
+  if (D.mode === 'move') {
+    bar.style.left = (D.left + delta * D.ppd) + 'px';
+    const ns = snap(D.sd + delta), dur = D.ef - D.es, ne = dur ? wd(wi(ns) + dur - 1) : ns;
+    D.val = ns; tip(e, `${fmtL(ns)} → ${fmtL(ne)}`);
+  } else if (D.mode === 'left') {
+    const ns = Math.min(D.sd + delta, D.ed); bar.style.left = (D.left + (ns - D.sd) * D.ppd) + 'px'; bar.style.width = Math.max(6, (D.ed + 1 - ns) * D.ppd) + 'px';
+    D.val = snap(ns); tip(e, `Inicio: ${fmtL(D.val)} · ${Math.max(1, D.ef - wi(D.val))} días`);
+  } else if (D.mode === 'right') {
+    const ne = Math.max(D.sd, D.ed + delta); bar.style.width = Math.max(6, (ne + 1 - D.sd) * D.ppd) + 'px';
+    D.val = Math.max(1, CAL.pre[ne + 1 - BASE_DAY] - D.es); tip(e, `Fin: ${fmtL(wd(D.es + D.val - 1))} · ${D.val} días`);
+  } else if (D.mode === 'prog') {
+    const rc = bar.getBoundingClientRect(); D.val = clamp(Math.round((e.clientX - rc.left) / rc.width * 100 / 5) * 5, 0, 100);
+    $('.prog', bar).style.width = D.val + '%'; $('.h-p', bar).style.left = D.val + '%'; const pt = $('.pt', bar); if (pt) pt.textContent = D.val + '%';
+    tip(e, `Avance: ${D.val}%`);
+  } else if (D.mode === 'link') {
+    const p = chartPt(e), l = $('#tmpl'); l.setAttribute('x2', p.x); l.setAttribute('y2', p.y);
+    $$('.blink-target').forEach(x => x.classList.remove('blink-target'));
+    const el = document.elementFromPoint(e.clientX, e.clientY), tb = el && el.closest('.bar');
+    if (tb && tb.dataset.id !== D.id) { tb.classList.add('blink-target'); const rc = tb.getBoundingClientRect(); const ts = e.clientX < rc.left + rc.width / 2 ? 'S' : 'F'; tip(e, `Vincular: ${DEPT[D.side + ts]} con "${byId(tb.dataset.id).name}"`); }
+    else tip(e, 'Suelte sobre otra barra para crear la dependencia');
+  }
+}
+function onChartUp(e) {
+  const D = DRAG; DRAG = null; if (!D) return; hideTip();
+  D.bar.onpointermove = D.bar.onpointerup = D.bar.onpointercancel = null;
+  try { D.bar.releasePointerCapture(e.pointerId); } catch (x) { }
+  if (D.mode === 'link') {
+    $('#tmpl').style.display = 'none'; $$('.blink-target').forEach(x => x.classList.remove('blink-target'));
+    const el = document.elementFromPoint(e.clientX, e.clientY), tb = el && el.closest('.bar');
+    if (tb && tb.dataset.id !== D.id) { const rc = tb.getBoundingClientRect(); const ts = e.clientX < rc.left + rc.width / 2 ? 'S' : 'F'; addDep(D.id, tb.dataset.id, D.side + ts); }
+    else if (!D.moved) select(D.id);
+    return;
+  }
+  if (!D.moved) { select(D.id); return; }
+  if (D.val == null) return render();
+  const t = byId(D.id);
+  if (D.mode === 'move') {
+    if (isSum(D.id)) {
+      const shift = wi(D.val) - D.es;
+      mutate(() => { const i = idx(D.id), j = subtreeEnd(i); T().slice(i + 1, j).forEach(x => { if (!R[x.id].kids.length) x.start = wd(R[x.id].es + shift); }); });
+    } else mutate(() => { t.start = D.val; });
+  } else if (D.mode === 'left') mutate(() => { const ef = D.ef; t.start = D.val; t.dur = Math.max(1, ef - wi(D.val)); });
+  else if (D.mode === 'right') mutate(() => { t.dur = D.val; });
+  else if (D.mode === 'prog') mutate(() => setProgress(t, D.val));
+}
+function onChartDbl(e) { const bar = e.target.closest('.bar'); if (bar) openDrawer(bar.dataset.id); }
+function onDepClick(e) {
+  const h = e.target.closest('path.hit'); if (!h) return;
+  const s = byId(h.dataset.s), dep = s && s.deps.find(d => d.id === h.dataset.p); if (!dep) return;
+  $$('path.l.hl').forEach(x => x.classList.remove('hl')); h.nextElementSibling.classList.add('hl');
+  closePop();
+  const pop = document.createElement('div'); pop.className = 'pop'; pop.id = 'pop';
+  pop.innerHTML = `<div style="font-weight:600;margin-bottom:8px">Dependencia</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${esc(R[dep.id].wbs + ' ' + byId(dep.id).name)} → ${esc(R[s.id].wbs + ' ' + s.name)}</div>
+    <div class="two"><div class="fld"><label>Tipo</label><select class="in" id="dpT">${Object.entries(DEPT).map(([k, v]) => `<option value="${k}" ${dep.type === k ? 'selected' : ''}>${k} · ${v}</option>`).join('')}</select></div>
+    <div class="fld"><label>Desfase (días)</label><input class="in" id="dpL" type="number" value="${dep.lag || 0}"></div></div>
+    <div style="display:flex;gap:8px;justify-content:space-between"><button class="btn danger" id="dpD">Eliminar</button><button class="btn primary" id="dpOk">Aplicar</button></div>`;
+  document.body.appendChild(pop);
+  pop.style.left = Math.min(e.clientX + 10, innerWidth - 270) + 'px'; pop.style.top = Math.min(e.clientY + 10, innerHeight - 220) + 'px';
+  const sid = s.id, pid = dep.id;
+  $('#dpOk').onclick = () => { const ty = $('#dpT').value, lg = parseInt($('#dpL').value) || 0; closePop(); mutate(() => { const d = byId(sid).deps.find(x => x.id === pid); if (d) { d.type = ty; d.lag = lg; } }); };
+  $('#dpD').onclick = () => { closePop(); mutate(() => { const x = byId(sid); x.deps = x.deps.filter(d => d.id !== pid); }); toast('Dependencia eliminada'); };
+}
+function closePop() { $('#pop')?.remove(); $$('path.l.hl').forEach(x => x.classList.remove('hl')); }
+function onSplit(e) {
+  const sp = e.currentTarget, x0 = e.clientX, w0 = UI.gridW; sp.classList.add('drag'); sp.setPointerCapture(e.pointerId);
+  sp.onpointermove = ev => { UI.gridW = clamp(w0 + ev.clientX - x0, 220, innerWidth - 200); $('#grid').style.width = UI.gridW + 'px'; };
+  sp.onpointerup = () => { sp.classList.remove('drag'); sp.onpointermove = sp.onpointerup = null; save(); render(); };
+}
+
+/* ---------- panel de detalles ---------- */
+function openDrawer(id) {
+  if (ALL()) { const t = byId(id); if (!t) return; const src = t._src; if (id === 'prj_' + src) return openProject(src);
+    openProject(src); UI.sel = id; UI.drawer = id; render(); scrollToRow(id); toast('Abierto en su proyecto para editar'); return; }
+  _openDrawer(id); }
+function _openDrawer(id) { UI.drawer = id; if (UI.sel !== id) { UI.sel = id; render(); } else renderDrawer(); }
+// panel de detalles acoplado a la izquierda (entre navegación y zona de trabajo); al abrir/cerrar se reajusta el módulo
+let drWas = false;
+function drLayout(open) {
+  const dr = $('#drawer'); dr.style.width = (UI.drW || 380) + 'px'; document.body.classList.toggle('dr-on', open);
+  if (open !== drWas) { drWas = open; render(); }
+}
+function renderDrawer() {
+  const dr = $('#drawer'), t = UI.drawer && byId(UI.drawer);
+  if (!t) { dr.classList.remove('open'); drLayout(false); return; }
+  const r = R[t.id], sum = r.kids.length > 0, bl = P.baseline && P.baseline.tasks[t.id];
+  const dis = sum ? 'disabled' : '';
+  const others = T().filter(x => x.id !== t.id);
+  const sc = dr.querySelector('.dr-b'), keep = sc && dr.dataset.tid === t.id ? sc.scrollTop : 0; dr.dataset.tid = t.id;
+  const S = UI.drSec = UI.drSec || { cfg: true, ctl: true, inf: false };
+  const sec = (k, ttl, sub, html) => `<details class="dsec dsec-${k}" data-sec="${k}" ${S[k] ? 'open' : ''}><summary><span class="dsec-t">${ttl}</span>${sub ? `<small>${sub}</small>` : ''}</summary><div class="dsec-b">${html}</div></details>`;
+  dr.innerHTML = `<div class="dr-h"><span class="tag" style="background:${sum ? '#e2e8f0' : t.milestone ? '#ede9fe' : '#ccfbf1'}">${sum ? 'Fase' : t.milestone ? 'Hito' : 'Tarea'} ${r.wbs}</span><span class="ttl">${esc(t.name)}</span><button class="x" data-close title="Cerrar">✕</button></div>
+  <div class="dr-b">
+    ${sec('cfg', 'Configuración inicial', 'datos de planificación', `
+    <div class="fld"><label>Nombre</label><input class="in" data-k="name" value="${esc(t.name)}"></div>
+    ${sum ? '' : `<div class="fld"><label>Tipo</label><div class="seg"><button data-type="task" class="${t.milestone ? '' : 'on'}">Tarea</button><button data-type="ms" class="${t.milestone ? 'on' : ''}">Hito</button></div></div>`}
+    <div class="three">
+      <div class="fld"><label>Inicio</label><input class="in" type="date" data-k="start" value="${iso(startDay(r))}" ${dis}></div>
+      <div class="fld"><label>Duración (días)</label><input class="in" type="number" min="0" data-k="dur" value="${durOf(r)}" ${dis || (t.milestone ? 'disabled' : '')}></div>
+      <div class="fld"><label>Fin</label><input class="in" type="date" data-k="end" value="${iso(endDay(r))}" ${dis}></div>
+    </div>
+    <div class="two">
+      <div class="fld"><label>Prioridad</label><select class="in" data-k="priority">${PRIORITY.map(([k, l]) => `<option value="${k}" ${t.priority === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="fld"><label>Color de la barra</label><div class="sw">${['', ...COLORS].map(c => `<button data-color="${c}" class="${(t.color || '') === c ? 'on' : ''}" style="background:${c || (sum ? '#334155' : '#14b8a6')}" title="${c ? c : 'Predeterminado'}"></button>`).join('')}</div></div>
+    </div>
+    ${sum ? '' : `<div class="fld"><label>Predecesoras</label><div class="lst">${t.deps.map((d, i) => `<div class="li"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${R[d.id].wbs} ${esc(byId(d.id).name)}</span>
+      <select class="in" data-dt="${i}" style="width:62px">${Object.keys(DEPT).map(k => `<option ${d.type === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
+      <input class="in" type="number" data-dl="${i}" value="${d.lag || 0}" style="width:54px" title="Desfase en días"><button class="x" data-dx="${i}">✕</button></div>`).join('') || '<div class="li" style="color:var(--muted)">Sin predecesoras</div>'}</div>
+      <select class="in" data-addpred style="margin-top:6px"><option value="">+ Agregar predecesora…</option>${others.map(x => `<option value="${x.id}">${R[x.id].wbs} ${esc(x.name)}</option>`).join('')}</select></div>
+    <div class="fld"><label>Cantidad programada</label><div class="two" style="margin:0">
+      <div><input class="in" data-k="unit" value="${esc(t.unit || '')}" placeholder="Unidad (m, und…)" title="Unidad de medida"><small style="color:var(--muted)">Unidad</small></div>
+      <div><input class="in" type="number" min="0" step="any" data-k="qp" value="${+t.qp || 0}" title="Cantidad programada"><small style="color:var(--muted)">Programada</small></div></div></div>${geoFld(t)}`}
+    ${costCfg(t, r)}`)}
+    ${sec('ctl', 'Control de ejecución', `corte ${fmtD(cutDay())}`, `
+    <div class="fld"><label>Avance: <b id="pv">${t.progress}%</b></label><input type="range" min="0" max="100" step="5" data-k="prog" value="${t.progress}" ${dis} style="width:100%;accent-color:var(--accent)"></div>
+    <div class="fld"><label>Estado</label><select class="in" data-k="status">${STATUS.map(([k, l]) => `<option value="${k}" ${t.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${sum ? (r.qp ? `<div class="info" style="margin-bottom:12px"><span>Cantidad programada</span><b>${fmtQ(r.qp)} ${r.unit === '*' ? '(unidades mixtas)' : esc(r.unit)}</b><span>Cantidad ejecutada</span><b>${fmtQ(r.qe)} (${Math.round(r.qe / r.qp * 100)}%)</b></div>` : '') : `
+    <div class="fld"><label>Cantidad ejecutada</label><div class="qbar"><span>${fmtQ(qExec(t))} de ${fmtQ(+t.qp || 0)} ${esc(t.unit || '')}</span><b>${+t.qp > 0 ? Math.round(qExec(t) / t.qp * 100) + '%' : 'sin cantidad programada'}</b></div>
+      <div class="lst">${(t.log || []).map((x, i) => `<div class="li"><span style="flex:1">${fmtL(x.d)}</span><b>${x.q > 0 ? '+' : ''}${fmtQ(x.q)} ${esc(t.unit || '')}</b><button class="x" data-lx="${i}" title="Eliminar registro">✕</button></div>`).join('') || '<div class="li" style="color:var(--muted)">Sin registros</div>'}</div>
+      <div style="display:flex;gap:6px;margin-top:6px"><input class="in" type="date" id="lgD" value="${iso(todayDay())}" style="flex:1"><input class="in" type="number" step="any" id="lgQ" placeholder="Cantidad" style="width:100px"><button class="btn primary" data-lgadd>Registrar</button></div></div>`}
+    ${costCtl(t, r)}`)}
+    ${sec('inf', 'Notas e indicadores', '', `
+    <div class="fld"><label>Notas</label><textarea class="in" data-k="notes" placeholder="Descripción, entregables, observaciones…">${esc(t.notes)}</textarea></div>
+    <div class="info">
+      <span>Costo total (BAC)</span><b>${money(costTot(t.id).bac)}</b>
+      <span>Holgura total</span><b>${r.float} días ${r.crit ? '<span class="tag" style="background:#ffe4e6;color:#be123c">Crítica</span>' : ''}</b>
+      ${bl ? `<span>Línea base</span><b>${fmtD(bl.s)} – ${fmtD(bl.e)}</b><span>Variación fin</span><b style="color:${wi(endDay(r)) - wi(bl.e) > 0 ? 'var(--crit)' : '#059669'}">${(() => { const v = wi(endDay(r)) - wi(bl.e); return (v > 0 ? '+' : '') + v; })()} días</b>` : ''}
+      ${sum ? `<span>Tareas</span><b>${r.done} de ${r.cnt} completadas</b>` : ''}
+    </div>`)}
+    <div style="margin-top:16px;display:flex;justify-content:space-between"><button class="btn danger" data-del>Eliminar</button><button class="btn" data-close>Cerrar</button></div>
+  </div>`;
+  dr.classList.add('open'); if (keep) dr.querySelector('.dr-b').scrollTop = keep; drLayout(true);
+}
+function onDrawer(e) {
+  const el = e.target, id = UI.drawer, t = byId(id); if (!t) return;
+  if (e.type === 'click') {
+    if (el.closest('[data-close]')) { UI.drawer = null; renderDrawer(); return; }
+    if (el.closest('[data-del]')) return delTasks(id);
+    const ty = el.closest('[data-type]'); if (ty) return mutate(() => { t.milestone = ty.dataset.type === 'ms'; if (!t.milestone) t.dur = Math.max(1, t.dur || 1); });
+    const c = el.closest('[data-color]'); if (c) return mutate(() => { t.color = c.dataset.color; });
+    const lx = el.closest('[data-lx]'); if (lx) return mutate(() => { t.log.splice(+lx.dataset.lx, 1); syncQtyProgress(t); });
+    const bx = el.closest('[data-bx]'); if (bx) return mutate(() => { normCosts(t); t.cobros.splice(+bx.dataset.bx, 1); });
+    if (el.closest('[data-cbadd]')) { const v = parseM($('#cbV').value), d = toDay($('#cbD').value); if (!(v > 0)) return toast('Escriba el valor cobrado');
+      return mutate(() => { normCosts(t); t.cobros.push({ d: d ?? todayDay(), v }); t.cobros.sort((a, b) => (a.d ?? 0) - (b.d ?? 0)); }); }
+    if (el.closest('[data-lgadd]')) { const q = parseFloat($('#lgQ').value), d = toDay($('#lgD').value); if (!q) return toast('Escriba la cantidad ejecutada');
+      if (!(+t.qp > 0)) toast('Sin cantidad programada: el registro no cambia el avance'); return mutate(() => addExec(t, q, d ?? todayDay())); }
+    if (el.closest('[data-geoclr]')) return mutate(() => { t.lat = t.lon = null; });
+    if (el.closest('[data-geomap]')) { setView('geo'); setTimeout(() => geoFocus(t.id), 400); return; }
+    const dx = el.closest('[data-dx]'); if (dx) return mutate(() => t.deps.splice(+dx.dataset.dx, 1));
+    return;
+  }
+  if (e.type === 'input' && el.dataset.k === 'prog') { $('#pv').textContent = el.value + '%'; return; }
+  if (e.type !== 'change') return;
+  if (el.dataset.k) {
+    const k = el.dataset.k, v = el.value;
+    if (['start', 'end', 'dur', 'prog', 'name'].includes(k)) return applyField(id, k, v);
+    return mutate(() => { if (k === 'status') { t.status = v; if (v === 'done') setProgress(t, 100); } else if (k === 'cost') t.cost = +v || 0; else if (k === 'qp') { t.qp = Math.max(0, +v || 0); syncQtyProgress(t); } else t[k] = v; });
+  }
+  if (el.dataset.geo) return onGeoInput(t, el);
+  if (el.dataset.cc) return mutate(() => { normCosts(t); const it = t.costs.find(x => x.cat === el.dataset.cc); if (it) it[el.dataset.cf] = Math.max(0, parseM(el.value)); });
+  if (el.dataset.bi != null) return mutate(() => { normCosts(t); const x = t.cobros[+el.dataset.bi]; if (!x) return; if (el.dataset.bf === 'd') x.d = toDay(el.value) ?? x.d; else x.v = Math.max(0, parseM(el.value)); });
+  if (el.dataset.dt != null) return mutate(() => { t.deps[+el.dataset.dt].type = el.value; });
+  if (el.dataset.dl != null) return mutate(() => { t.deps[+el.dataset.dl].lag = parseInt(el.value) || 0; });
+  if (el.dataset.addpred != null && el.value) return addDep(el.value, id, 'FS');
+}
+
+/* ---------- línea base ---------- */
+function baselineMenu(btn) {
+  openMenu(btn, `<div class="mh">Línea base ${P.baseline ? '· ' + new Date(P.baseline.date).toLocaleDateString('es') : ''}</div>
+    <button data-m="bsave">Guardar línea base actual</button>${P.baseline ? '<button data-m="bclear">Borrar línea base</button>' : ''}`);
+}
+function saveBaseline() {
+  if (ALL()) return toast('Guarde la línea base desde cada proyecto');
+  if (P.baseline && !confirm('¿Reemplazar la línea base existente?')) return;
+  mutate(() => { const tasks = {}; T().forEach(t => { const r = R[t.id]; tasks[t.id] = { s: startDay(r), e: endDay(r) }; }); P.baseline = { date: Date.now(), tasks }; });
+  UI.showBase = true; save(); render(); toast('Línea base guardada');
+}
+
+/* ---------- tablero ---------- */
+function renderBoard() {
+  const f = UI.filter.trim().toLowerCase();
+  const leaves = T().filter(t => !R[t.id].kids.length && (!f || t.name.toLowerCase().includes(f)));
+  $('#main').innerHTML = `<div class="board">${STATUS.map(([k, l, c]) => { const ts = leaves.filter(t => (t.status || 'todo') === k);
+    return `<div class="col" data-st="${k}"><div class="col-h"><span class="chip" style="width:10px;height:10px;background:${c}"></span>${l}<span class="n">${ts.length}</span></div>
+    <div class="col-b">${ts.map(t => { const r = R[t.id], pr = PRIORITY.find(p => p[0] === t.priority) || PRIORITY[1], par = t.parent && byId(t.parent);
+      const late = t.progress < 100 && endDay(r) < todayDay();
+      return `<div class="card" draggable="true" data-id="${t.id}" style="--c:${t.color || (t.milestone ? '#7c3aed' : '#14b8a6')}">
+        ${par ? `<div class="cm" style="margin-bottom:3px">${esc(par.name)}</div>` : ''}<div class="ct">${t.milestone ? '◆ ' : ''}${esc(t.name)}</div>
+        <div class="cm"><span style="${late ? 'color:var(--crit);font-weight:600' : ''}">${fmtD(startDay(r))} – ${fmtD(endDay(r))}</span><span class="tag" style="background:${pr[2]}22;color:${pr[2]}">${pr[1]}</span>${UI.showCrit && r.crit ? '<span class="tag" style="background:#ffe4e6;color:#be123c">Crítica</span>' : ''}</div>
+        <div class="pbar"><i style="width:${t.progress}%"></i></div>
+        <div class="cm"><span>${t.progress}%</span></div></div>`; }).join('')}</div></div>`; }).join('')}</div>`;
+  const m = $('#main');
+  m.ondragstart = e => { const c = e.target.closest('.card'); if (c) e.dataTransfer.setData('text/plain', c.dataset.id); };
+  m.ondragover = e => { const col = e.target.closest('.col'); if (col) { e.preventDefault(); $$('.col.over').forEach(x => x !== col && x.classList.remove('over')); col.classList.add('over'); } };
+  m.ondragleave = e => { if (!e.relatedTarget || !e.relatedTarget.closest('.col')) $$('.col.over').forEach(x => x.classList.remove('over')); };
+  m.ondrop = e => { const col = e.target.closest('.col'); $$('.col.over').forEach(x => x.classList.remove('over')); if (!col) return; e.preventDefault();
+    const id = e.dataTransfer.getData('text/plain'), t = byId(id); if (!t || t.status === col.dataset.st) return;
+    mutate(() => { const st = col.dataset.st; if (st === 'done') setProgress(t, 100); else if (t.progress >= 100) setProgress(t, st === 'todo' ? 0 : 90); else if (st === 'todo') setProgress(t, 0); t.status = st; }); };
+  m.onclick = e => { const c = e.target.closest('.card'); if (c) openDrawer(c.dataset.id); };
+}
+
+/* ---------- recursos y carga de trabajo ---------- */
+function projSpan() { let a = Infinity, b = -Infinity; T().forEach(t => { const r = R[t.id]; a = Math.min(a, startDay(r)); b = Math.max(b, endDay(r)); }); if (!isFinite(a)) { a = P.start; b = P.start + 30; } return { a, b }; }
+
+/* ---------- resumen ---------- */
+function renderDash() {
+  const ts = T(), leaves = ts.filter(t => !R[t.id].kids.length), tdy = todayDay(), { a, b } = projSpan();
+  const W = leaves.reduce((s, t) => s + R[t.id].w, 0) || 1;
+  const prog = ts.length ? Math.round(leaves.reduce((s, t) => s + R[t.id].pw, 0) / W * 100) : 0;
+  const planned = ts.length ? Math.round(leaves.reduce((s, t) => { const r = R[t.id], d = r.ef - r.es; if (!d) return s; const done = clamp(wi(tdy) - r.es, 0, d); return s + done; }, 0) / W * 100) : 0;
+  const late = leaves.filter(t => t.progress < 100 && endDay(R[t.id]) < tdy);
+  const crit = leaves.filter(t => R[t.id].crit);
+  const ms = leaves.filter(t => t.milestone).sort((x, y) => R[x.id].es - R[y.id].es);
+  const cost = ts.filter(t => !t.parent).reduce((s, t) => s + costTot(t.id).bac, 0);
+  const blEnd = P.baseline ? Math.max(...Object.values(P.baseline.tasks).map(x => x.e)) : null;
+  const varE = blEnd != null ? wi(b) - wi(blEnd) : null;
+  const k = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
+  const phases = ts.filter(t => !t.parent);
+  $('#main').innerHTML = `<div class="page"><h2>${esc(P.name)}</h2>
+    <div class="kpis">
+      ${k('Inicio', fmtL(a), '')}${k('Fin', fmtL(b), `${wi(b + 1) - wi(a)} días laborables`)}
+      ${k('Avance real', prog + '%', `Planeado a hoy: ${planned}%`, prog + 2 < planned ? 'var(--crit)' : '#059669')}
+      ${k('Tareas', `${leaves.filter(t => t.progress >= 100).length} / ${leaves.length}`, 'completadas')}
+      ${k('Atrasadas', late.length, 'fin vencido y sin terminar', late.length ? 'var(--crit)' : '')}
+      ${k('Ruta crítica', crit.length, 'tareas sin holgura')}
+      ${k('Presupuesto (BAC)', money(cost), 'costo total de las categorías')}
+      ${k('Vs. línea base', varE == null ? '—' : (varE > 0 ? '+' : '') + varE + ' d', varE == null ? 'Sin línea base guardada' : 'variación de la fecha fin', varE > 0 ? 'var(--crit)' : varE != null ? '#059669' : '')}
+    </div>
+    <h3>Fases</h3>${phases.length ? phases.map(t => { const r = R[t.id]; return `<div class="phase"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.wbs} ${esc(t.name)}</b><span class="pbar"><i style="width:${t.progress}%;background:${t.color || 'var(--accent)'}"></i></span><span>${t.progress}%</span><span style="color:var(--muted)">${fmtD(startDay(r))} – ${fmtD(endDay(r))}</span></div>`; }).join('') : '<div class="empty">Sin tareas</div>'}
+    <h3>Hitos</h3>${ms.length ? `<table class="tbl"><thead><tr><th>Hito</th><th>Fecha</th><th>Estado</th></tr></thead><tbody>${ms.map(t => { const d = startDay(R[t.id]); return `<tr><td>◆ ${esc(t.name)}</td><td>${fmtL(d)}</td><td>${t.progress >= 100 ? '<span class="tag" style="background:#d1fae5;color:#065f46">Cumplido</span>' : d < tdy ? '<span class="tag" style="background:#ffe4e6;color:#be123c">Vencido</span>' : `<span class="tag" style="background:#e0f2fe;color:#075985">En ${wi(d) - wi(tdy)} días háb.</span>`}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Sin hitos</div>'}
+    ${late.length ? `<h3>Tareas atrasadas</h3><table class="tbl"><thead><tr><th>Tarea</th><th>Fin previsto</th><th>Avance</th></tr></thead><tbody>${late.map(t => `<tr><td>${R[t.id].wbs} ${esc(t.name)}</td><td>${fmtL(endDay(R[t.id]))}</td><td>${t.progress}%</td></tr>`).join('')}</tbody></table>` : ''}
+  </div>`;
+  $('#main').onclick = null; $('#main').onchange = null;
+}
+
+
+/* ---------- dashboard: curva S e indicadores de rendimiento ---------- */
+// Cada indicador es un "widget": función que recibe el contexto y devuelve HTML. Para agregar uno nuevo, súmelo a DASH_WIDGETS.
+const DASH_WIDGETS = [dwKpis, dwSCurve, dwPeriods, dwYield]; // widgets de cantidades; dwEvm (costos) va siempre
+function dashCtx() {
+  const tdy = cutDay(), { a, b } = projSpan();
+  // Solo las tareas con cantidad programada construyen la curva S (peso = cantidad programada)
+  const leaves = T().filter(t => !R[t.id].kids.length && !t.milestone && +t.qp > 0);
+  const mode = 'qty', ws = leaves.map(t => +t.qp);
+  const W = ws.reduce((s, x) => s + x, 0) || 1;
+  const frac = (es, ef, D) => ef > es ? clamp((wi(D + 1) - es) / (ef - es), 0, 1) : (wi(D + 1) > es ? 1 : 0);
+  const exec = (t, D) => clamp((t.log || []).reduce((s, x) => s + (x.d <= D ? +x.q : 0), 0) / t.qp, 0, 1);
+  const plan = D => leaves.reduce((s, t, i) => s + ws[i] * frac(R[t.id].es, R[t.id].ef, D), 0) / W * 100;
+  const base = P.baseline ? D => leaves.reduce((s, t, i) => { const x = P.baseline.tasks[t.id]; if (!x) return s; return s + ws[i] * frac(wi(snap(x.s)), wi(x.e + 1), D); }, 0) / W * 100 : null;
+  const real = D => leaves.reduce((s, t, i) => s + ws[i] * exec(t, D), 0) / W * 100;
+  let a2 = Infinity, b2 = -Infinity; leaves.forEach(t => { a2 = Math.min(a2, startDay(R[t.id])); b2 = Math.max(b2, endDay(R[t.id])); (t.log || []).forEach(x => { a2 = Math.min(a2, x.d); b2 = Math.max(b2, x.d); }); });
+  if (!isFinite(a2)) { a2 = a; b2 = b; } if (P.baseline) leaves.forEach(t => { const x = P.baseline.tasks[t.id]; if (x) { a2 = Math.min(a2, x.s); b2 = Math.max(b2, x.e); } });
+  const series = step => { const pts = []; for (let d = a2 - 1; d < b2; d += step) pts.push(d); pts.push(b2); if (tdy > a2 && tdy < b2 && !pts.includes(tdy)) pts.push(tdy); pts.sort((x, y) => x - y);
+    return pts.map(d => ({ d, p: plan(d), b: base ? base(d) : null, e: d <= tdy ? real(d) : null })); };
+  const S = series(b2 - a2 > 500 ? 3 : 1), SW = series(7);
+  const a0 = Math.min(...leaves.map(t => startDay(R[t.id]))), b0 = Math.max(...leaves.map(t => endDay(R[t.id])));
+  return { a0, b0, tdy, a: a2, b: b2, leaves, ws, W, S, SW, plan, base, real, mode };
+}
+function renderDashboard() {
+  const C = dashCtx();
+  $('#main').innerHTML = `<div class="page"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:4px 0">Dashboard · ${esc(P.name)}</h2><span class="grow"></span>
+    ${cutInput()}</div>
+    ${dwEvm()}
+    <h3 style="margin-top:26px">Avance físico (cantidades) <small style="color:var(--muted);font-weight:400">${C.leaves.length} tareas con cantidad programada</small></h3>
+    ${C.leaves.length ? DASH_WIDGETS.map(f => f(C)).join('') : '<div class="empty">Ninguna tarea tiene cantidad programada. Defínala en la columna "Cant. prog." del Gantt o en el panel de detalles de la tarea para construir la curva S.</div>'}</div>`;
+  const m = $('#main'); m.onchange = e => onCutChange(e);
+  m.onclick = e => { if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); } const b = e.target.closest('[data-dw]'); if (b) { P.dashW = b.dataset.dw; save(); render(); } };
+  const svg = $('#scurve'); if (svg) {
+    svg.onmousemove = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 1000; const g = svg._geo; if (!g) return;
+      const d = Math.round(g.a + (x - g.L) / g.k); if (d < g.a || d > g.b) return hideTip();
+      const p = C.plan(d), bb = C.base ? C.base(d) : null, ex = d <= C.tdy ? C.real(d) : null;
+      const ln = $('#scur'); ln.setAttribute('x1', g.X(d)); ln.setAttribute('x2', g.X(d)); ln.style.display = '';
+      tip(e, `${fmtL(d)} · Programado ${p.toFixed(1)}%` + (bb != null ? ` · Línea base ${bb.toFixed(1)}%` : '') + (ex != null ? ` · Ejecutado ${ex.toFixed(1)}%` : '')); };
+    svg.onmouseleave = () => { hideTip(); $('#scur').style.display = 'none'; };
+    const L = 50, Rr = 20, Tp = 20, B = 40, w = 1000 - L - Rr, h = 340 - Tp - B, k = w / Math.max(1, C.b - C.a + 1);
+    svg._geo = { a: C.a, b: C.b, L, k, X: d => L + (d - C.a + 1) * k };
+  }
+}
+function dwKpis(C) {
+  const t = C.tdy, p = C.plan(t), e = C.real(t), bb = C.base ? C.base(t) : null, spi = p > 0 ? e / p : null;
+  const a = C.a0, b = C.b0, durW = wi(b + 1) - wi(a);
+  const proj = spi && spi > 0 && e < 100 ? wd(wi(a) + Math.round(durW / Math.min(spi, 5)) - 1) : null;
+  const k = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
+  return `<div class="kpis" style="margin-top:12px">
+    ${k(P.cut ? 'Programado al corte' : 'Programado a hoy', p.toFixed(1) + '%', fmtL(t))}
+    ${k(P.cut ? 'Ejecutado al corte' : 'Ejecutado a hoy', e.toFixed(1) + '%', 'según cantidades ejecutadas', e + 0.05 < p ? 'var(--crit)' : '#059669')}
+    ${k('Desviación', (e - p >= 0 ? '+' : '') + (e - p).toFixed(1) + ' pp', 'ejecutado − programado', e - p < -0.05 ? 'var(--crit)' : '#059669')}
+    ${k('SPI físico', spi == null ? '—' : spi.toFixed(2), 'índice de desempeño del cronograma', spi != null && spi < 0.95 ? 'var(--crit)' : spi != null ? '#059669' : '')}
+    ${bb != null ? k('Línea base a hoy', bb.toFixed(1) + '%', 'programación original') : ''}
+    ${k('Fin proyectado', proj ? fmtL(proj) : e >= 100 ? 'Terminado' : '—', proj ? `programado: ${fmtL(b)}` : 'según SPI actual', proj && proj > b ? 'var(--crit)' : '')}
+  </div>`;
+}
+function dwSCurve(C) {
+  const L = 50, Rr = 20, Tp = 20, B = 40, w = 1000 - L - Rr, h = 340 - Tp - B, k = w / Math.max(1, C.b - C.a + 1);
+  const X = d => L + (d - C.a + 1) * k, Y = v => Tp + h - v / 100 * h;
+  const path = key => { const ps = C.S.filter(s => s[key] != null); return ps.length ? 'M' + ps.map(s => `${X(s.d).toFixed(1)} ${Y(s[key]).toFixed(1)}`).join('L') : ''; };
+  let g = '';
+  for (let v = 0; v <= 100; v += 20) g += `<line x1="${L}" x2="${L + w}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e2e8f0"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#64748b">${v}%</text>`;
+  const step = (C.b - C.a) > 400 ? 3 : 1;
+  for (let d = C.a, i = 0; d <= C.b; d = unitNext(d, 'month'), i++) { const [y, m] = ymd(d); if (d > C.a && i % step === 0) g += `<line x1="${X(d)}" x2="${X(d)}" y1="${Tp}" y2="${Tp + h}" stroke="#f1f5f9"/><text x="${X(d) + 3}" y="${Tp + h + 16}" font-size="11" fill="#64748b">${MONTHS[m]} ${String(y).slice(2)}</text>`; }
+  if (C.tdy >= C.a && C.tdy <= C.b) g += `<line x1="${X(C.tdy)}" x2="${X(C.tdy)}" y1="${Tp}" y2="${Tp + h}" stroke="#f97316" stroke-dasharray="4 3"/><text x="${X(C.tdy) + 4}" y="${Tp + 12}" font-size="11" fill="#f97316">${P.cut ? 'Corte' : 'Hoy'}</text>`;
+  const lg = (c, l, dash) => `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:16px"><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="${c}" stroke-width="3" ${dash ? 'stroke-dasharray="5 3"' : ''}/></svg>${l}</span>`;
+  return `<h3>Curva S de ejecución</h3><div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px">
+    <div style="font-size:12px;color:#334155;margin-bottom:6px">${lg('#0d9488', 'Programado')}${C.base ? lg('#94a3b8', 'Línea base', 1) : ''}${lg('#f97316', 'Ejecutado')}</div>
+    <svg id="scurve" viewBox="0 0 1000 340" style="width:100%;height:auto;display:block">${g}
+      ${C.base ? `<path d="${path('b')}" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 4"/>` : ''}
+      <path d="${path('p')}" fill="none" stroke="#0d9488" stroke-width="2.5"/>
+      <path d="${path('e')}" fill="none" stroke="#f97316" stroke-width="3"/>
+      ${C.SW.filter(s => s.e != null).map(s => `<circle cx="${X(s.d)}" cy="${Y(s.e)}" r="3" fill="#f97316"/>`).join('')}
+      <line id="scur" x1="0" x2="0" y1="${Tp}" y2="${Tp + h}" stroke="#0f172a" stroke-width="1" style="display:none"/></svg>
+    <div style="font-size:12px;color:var(--muted);margin-top:6px">Programado: cantidad programada de cada tarea repartida uniformemente en sus días laborables. Ejecutado: cantidades registradas en su fecha de ejecución. Solo cuentan las tareas con cantidad programada (${C.leaves.length}); el % es sobre la cantidad total programada.${C.base ? '' : ' Guarde una línea base en el Gantt para comparar con la programación original.'}</div></div>`;
+}
+function dwPeriods(C) {
+  const rows = C.SW.filter(s => s.d >= C.a); let pp = 0, pe = 0;
+  return `<h3>Avance por semana</h3><div class="wl-wrap" style="max-height:320px"><table class="tbl" style="border:0;width:100%"><thead><tr><th>Corte</th><th>Prog. semana</th><th>Prog. acumulado</th>${C.base ? '<th>Línea base acum.</th>' : ''}<th>Ejec. semana</th><th>Ejec. acumulado</th><th>Desviación</th></tr></thead><tbody>
+    ${rows.map(s => { const dp = s.p - pp, de = s.e != null ? s.e - pe : null; pp = s.p; if (s.e != null) pe = s.e;
+      return `<tr style="${s.d === C.tdy ? 'background:#fff7ed;font-weight:600' : ''}"><td>${fmtL(s.d)}${s.d === C.tdy ? (P.cut ? ' (corte)' : ' (hoy)') : ''}</td><td>${dp.toFixed(1)}%</td><td>${s.p.toFixed(1)}%</td>${C.base ? `<td>${s.b.toFixed(1)}%</td>` : ''}<td>${de == null ? '' : de.toFixed(1) + '%'}</td><td>${s.e == null ? '' : s.e.toFixed(1) + '%'}</td>
+      <td style="color:${s.e != null && s.e - s.p < -0.05 ? 'var(--crit)' : '#059669'}">${s.e == null ? '' : (s.e - s.p >= 0 ? '+' : '') + (s.e - s.p).toFixed(1) + ' pp'}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+function dwYield(C) {
+  const ts = C.leaves.filter(t => +t.qp > 0);
+  if (!ts.length) return `<h3>Rendimientos por tarea</h3><div class="empty" style="background:#fff;border:1px solid var(--line);border-radius:12px">Defina la cantidad programada de las tareas (columna "Cant. prog." o panel de detalles) para ver rendimientos.</div>`;
+  return `<h3>Rendimientos por tarea</h3><div class="wl-wrap"><table class="tbl" style="border:0;width:100%"><thead><tr><th>Tarea</th><th>Unidad</th><th>Programada</th><th>Ejecutada</th><th>%</th><th>Rend. programado</th><th>Rend. real</th><th>Días háb. restantes (est.)</th></tr></thead><tbody>
+    ${ts.map(t => { const r = R[t.id], qe = qExec(t), dur = Math.max(1, r.ef - r.es), rp = t.qp / dur;
+      const first = (t.log || []).filter(x => x.q > 0).map(x => x.d)[0];
+      const el = first != null ? Math.max(1, wi(Math.min(C.tdy, Math.max(...t.log.map(x => x.d))) + 1) - wi(snap(Math.min(first, startDay(r))))) : 0;
+      const rr = el ? qe / el : 0, rest = qe >= t.qp ? 0 : rr > 0 ? Math.ceil((t.qp - qe) / rr) : null, u = esc(t.unit || '');
+      return `<tr><td>${r.wbs} ${esc(t.name)}</td><td>${u}</td><td>${fmtQ(t.qp)}</td><td>${fmtQ(qe)}</td><td>${Math.round(qe / t.qp * 100)}%</td><td>${fmtQ(rp)} ${u}/día</td>
+        <td style="color:${rr && rr < rp * 0.95 ? 'var(--crit)' : '#059669'}">${rr ? fmtQ(rr) + ' ' + u + '/día' : '—'}</td><td>${rest == null ? '—' : rest}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+
+
+/* ---------- informes con filtros ---------- */
+const RCOLS = [
+  ['wbs', 'EDT'], ['name', 'Tarea'], ['phase', 'Fase'], ['type', 'Tipo'], ['start', 'Inicio'], ['end', 'Fin'], ['dur', 'Duración'], ['prog', 'Avance %'],
+  ['status', 'Estado'], ['priority', 'Prioridad'], ['pred', 'Predecesoras'], ['float', 'Holgura'], ['crit', 'Crítica'],
+  ['unit', 'Unidad'], ['qp', 'Cant. programada'], ['qe', 'Cant. ejecutada'], ['qpct', '% cantidad'], ['qpend', 'Cant. pendiente'], ['bac', 'Costo total (BAC)'], ['pv', 'PV'], ['ev', 'EV'], ['ac', 'AC'], ['cv', 'CV'], ['sv', 'SV'], ['cpi', 'CPI'], ['spi', 'SPI'], ['ib', 'Facturación (cobros)'], ['ia', 'Resultado (fact. − AC)'],
+  ['lat', 'Latitud (GMS)'], ['lon', 'Longitud (GMS)'], ['bls', 'Inicio LB'], ['ble', 'Fin LB'], ['blv', 'Var. fin (días)'], ['late', 'Atrasada'], ['notes', 'Notas']];
+const LCOLS = [['date', 'Fecha'], ['wbs', 'EDT'], ['name', 'Tarea'], ['phase', 'Fase'], ['unit', 'Unidad'], ['q', 'Cantidad'], ['acc', 'Acumulado tarea'], ['pct', '% tarea']];
+const MONEYC = new Set(['cost', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia']);
+const NUMC = new Set(['bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'cpi', 'spi', 'ib', 'ia', 'dur', 'prog', 'float', 'qp', 'qe', 'qpct', 'qpend', 'cost', 'blv', 'q', 'acc', 'pct']);
+function repDefaults() {
+  return { kind: 'tasks', phase: '', from: '', to: '', status: '', priority: '', res: '', unit: '', type: 'leaf', crit: '', pmin: 0, pmax: 100, cond: '', q: '', group: '', sort: 'wbs', dir: 1,
+    cols: ['wbs', 'name', 'phase', 'start', 'end', 'dur', 'prog', 'status', 'unit', 'qp', 'qe', 'qpct'], lcols: LCOLS.map(x => x[0]) };
+}
+function phaseOf(t) { let x = t; while (x.parent) x = byId(x.parent); return x; }
+function repRow(t) {
+  const r = R[t.id], bl = P.baseline && P.baseline.tasks[t.id], sum = r.kids.length > 0, tdy = todayDay(), ph = phaseOf(t);
+  const qp = r.qp || 0, qe = sum ? r.qe : qExec(t);
+  return { id: t.id, t, wbs: r.wbs, name: t.name, phase: ph.id === t.id ? '' : ph.name, type: sum ? 'Fase' : t.milestone ? 'Hito' : 'Tarea', start: startDay(r), end: endDay(r), dur: durOf(r),
+    prog: t.progress, status: (STATUS.find(s => s[0] === t.status) || STATUS[0])[1], priority: (PRIORITY.find(s => s[0] === t.priority) || PRIORITY[1])[1],
+    pred: predText(t), float: r.float, crit: r.crit ? 'Sí' : 'No',
+    unit: r.unit === '*' ? 'Mixta' : (r.unit || ''), qp: qp || null, qe: qp || qe ? qe : null, qpct: qp ? Math.round(qe / qp * 1000) / 10 : null, qpend: qp ? Math.max(0, qp - qe) : null,
+    ...(k => { const x = evmIdx(k); return { bac: k.bac || null, pv: k.bac ? k.pv : null, ev: k.bac ? k.ev : null, ac: k.bac || k.ac ? k.ac : null, cv: k.bac ? x.cv : null, sv: k.bac ? x.sv : null, cpi: x.cpi == null ? null : Math.round(x.cpi * 100) / 100, spi: x.spi == null ? null : Math.round(x.spi * 100) / 100, ib: k.fac || null, ia: k.fac || k.ac ? k.fac - k.ac : null }; })(costTot(t.id)), bls: bl ? bl.s : null, ble: bl ? bl.e : null, blv: bl ? wi(endDay(r)) - wi(bl.e) : null,
+    lat: hasLL(t) ? fmtDMS(t.lat, true) : '', lon: hasLL(t) ? fmtDMS(t.lon, false) : '',
+    late: t.progress < 100 && endDay(r) < tdy ? 'Sí' : 'No', notes: t.notes || '' };
+}
+function repData(F) {
+  const tdy = todayDay(), from = toDay(F.from), to = toDay(F.to), q = (F.q || '').toLowerCase();
+  if (F.kind === 'log') {
+    const out = [];
+    for (const t of T()) { if (R[t.id].kids.length) continue; let acc = 0;
+      for (const x of (t.log || [])) { acc += +x.q;
+        if (from != null && x.d < from) continue; if (to != null && x.d > to) continue;
+        const ph = phaseOf(t); if (F.phase && ph.id !== F.phase) continue; if (F.unit && (t.unit || '') !== F.unit) continue;
+        if (q && !t.name.toLowerCase().includes(q)) continue;
+        out.push({ id: t.id, date: x.d, wbs: R[t.id].wbs, name: t.name, phase: ph.id === t.id ? '' : ph.name, unit: t.unit || '', q: +x.q, acc, pct: +t.qp > 0 ? Math.round(acc / t.qp * 1000) / 10 : null }); } }
+    return out;
+  }
+  return T().filter(t => {
+    const r = R[t.id], sum = r.kids.length > 0;
+    if (F.type === 'leaf' && sum) return false; if (F.type === 'task' && (sum || t.milestone)) return false; if (F.type === 'ms' && !t.milestone) return false; if (F.type === 'sum' && !sum) return false;
+    if (F.phase && phaseOf(t).id !== F.phase) return false;
+    if (from != null && endDay(r) < from) return false; if (to != null && startDay(r) > to) return false;
+    if (F.status && t.status !== F.status) return false; if (F.priority && t.priority !== F.priority) return false;
+    if (F.unit && (t.unit || '') !== F.unit) return false;
+    if (F.crit === 'y' && !r.crit) return false; if (F.crit === 'n' && r.crit) return false;
+    if (t.progress < +F.pmin || t.progress > +F.pmax) return false;
+    if (F.cond === 'late' && !(t.progress < 100 && endDay(r) < tdy)) return false;
+    if (F.cond === 'qty' && !(r.qp > 0)) return false;
+    if (F.cond === 'exec' && !(r.qe > 0)) return false;
+    if (F.cond === 'noexec' && !(r.qp > 0 && r.qe <= 0)) return false;
+    if (F.cond === 'now' && !(startDay(r) <= tdy && endDay(r) >= tdy)) return false;
+    if (F.cond === 'delay' && !(P.baseline && P.baseline.tasks[t.id] && wi(endDay(r)) > wi(P.baseline.tasks[t.id].e))) return false;
+    if (q && !(t.name.toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q) || r.wbs.startsWith(q))) return false;
+    return true;
+  }).map(repRow);
+}
+function repFmt(k, v) {
+  if (v == null || v === '') return '';
+  if (['start', 'end', 'bls', 'ble', 'date'].includes(k)) return fmtD(v);
+  if (MONEYC.has(k)) return money(v);
+  if (k === 'prog' || k === 'qpct' || k === 'pct') return v + '%';
+  if (NUMC.has(k)) return fmtQ(v);
+  return String(v);
+}
+function renderReports() {
+  const F = P.report = Object.assign(repDefaults(), P.report || {}); if (ALL()) DB.allReport = F;
+  const L = F.kind === 'log', colsDef = L ? LCOLS : RCOLS, cols = (L ? F.lcols : F.cols).filter(k => colsDef.some(c => c[0] === k));
+  let rows = repData(F);
+  const sk = F.sort && cols.includes(F.sort) ? F.sort : (L ? 'date' : 'wbs');
+  const wkey = s => String(s).split('.').map(n => n.padStart(4, '0')).join('.');
+  rows.sort((a, b) => { let x = a[sk], y = b[sk]; if (sk === 'wbs') { x = wkey(x); y = wkey(y); } if (x == null) return 1; if (y == null) return -1; return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'es')) * F.dir; });
+  const units = [...new Set(T().map(t => t.unit).filter(Boolean))].sort();
+  const phases = T().filter(t => !t.parent);
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+  const sel = (k, label, opts) => `<div class="fld"><label>${label}</label><select class="in" data-rf="${k}">${opts}</select></div>`;
+  const tot = k => rows.reduce((s, r) => s + (+r[k] || 0), 0);
+  const sumKeys = L ? ['q'] : ['qp', 'qe', 'qpend', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia'];
+  const groupKey = F.group, groups = {};
+  if (groupKey) rows.forEach(r => { const g = r[groupKey] || '(sin dato)'; (groups[g] = groups[g] || []).push(r); });
+  const tr = r => `<tr data-id="${r.id}">${cols.map(k => `<td class="${NUMC.has(k) ? 'num' : ''}">${esc(repFmt(k, r[k]))}</td>`).join('')}</tr>`;
+  const totRow = (rs, label) => `<tr class="tot"><td colspan="${Math.max(1, cols.findIndex(k => sumKeys.includes(k)))}">${label} · ${rs.length} ${L ? 'registros' : 'tareas'}</td>${cols.slice(Math.max(1, cols.findIndex(k => sumKeys.includes(k)))).map(k => `<td class="num">${sumKeys.includes(k) ? esc(repFmt(k, rs.reduce((s, r) => s + (+r[k] || 0), 0))) : ''}</td>`).join('')}</tr>`;
+  let body = '';
+  if (groupKey) Object.keys(groups).sort((a, b) => { if (groupKey === 'phase') { const pi = n => phases.findIndex(p => p.name === n); return pi(a) - pi(b); } return a.localeCompare(b, 'es'); }).forEach(g => { body += `<tr class="grp"><td colspan="${cols.length}">${esc(g)}</td></tr>` + groups[g].map(tr).join('') + totRow(groups[g], 'Subtotal'); });
+  else body = rows.map(tr).join('');
+  $('#main').innerHTML = `<div class="page rep">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Informes</h2>
+      <div class="seg"><button data-kind="tasks" class="${L ? '' : 'on'}">Tareas del cronograma</button><button data-kind="log" class="${L ? 'on' : ''}">Registro de ejecución</button></div>
+      <span class="grow"></span><button class="btn" data-rx="reset">Limpiar filtros</button><button class="btn" data-rx="print">PDF / Imprimir</button><button class="btn primary" data-rx="csv">Excel (CSV)</button></div>
+    <div class="rf">
+      ${sel('phase', ALL() ? 'Proyecto' : 'Fase', opt('', 'Todas') + phases.map(p => opt(p.id, R[p.id].wbs + ' ' + p.name, F.phase)).join(''))}
+      <div class="fld"><label>Desde</label><input class="in" type="date" data-rf="from" value="${esc(F.from)}"></div>
+      <div class="fld"><label>Hasta</label><input class="in" type="date" data-rf="to" value="${esc(F.to)}"></div>
+      ${L ? '' : sel('type', 'Tipo', [['leaf', 'Tareas e hitos'], ['task', 'Solo tareas'], ['ms', 'Solo hitos'], ['sum', 'Solo fases'], ['all', 'Todo']].map(([v, l]) => opt(v, l, F.type)).join(''))}
+      ${L ? '' : sel('status', 'Estado', opt('', 'Todos') + STATUS.map(([v, l]) => opt(v, l, F.status)).join(''))}
+      ${L ? '' : sel('priority', 'Prioridad', opt('', 'Todas') + PRIORITY.map(([v, l]) => opt(v, l, F.priority)).join(''))}
+      ${sel('unit', 'Unidad', opt('', 'Todas') + units.map(u => opt(u, u, F.unit)).join(''))}
+      ${L ? '' : sel('crit', 'Ruta crítica', [['', 'Todas'], ['y', 'Solo críticas'], ['n', 'No críticas']].map(([v, l]) => opt(v, l, F.crit)).join(''))}
+      ${L ? '' : sel('cond', 'Condición', [['', 'Cualquiera'], ['late', 'Atrasadas'], ['now', 'En ejecución hoy'], ['qty', 'Con cantidad programada'], ['exec', 'Con cantidad ejecutada'], ['noexec', 'Programadas sin ejecución'], ['delay', 'Retrasadas vs. línea base']].map(([v, l]) => opt(v, l, F.cond)).join(''))}
+      ${L ? '' : `<div class="fld"><label>Avance entre (%)</label><div style="display:flex;gap:4px"><input class="in" type="number" min="0" max="100" data-rf="pmin" value="${F.pmin}"><input class="in" type="number" min="0" max="100" data-rf="pmax" value="${F.pmax}"></div></div>`}
+      ${sel('group', 'Agrupar por', [['', 'Sin agrupar'], ['phase', 'Fase'], ...(L ? [['name', 'Tarea'], ['unit', 'Unidad']] : [['status', 'Estado'], ['unit', 'Unidad'], ['priority', 'Prioridad'], ['crit', 'Ruta crítica']])].map(([v, l]) => opt(v, l, F.group)).join(''))}
+      <div class="fld"><label>Buscar</label><input class="in" data-rf="q" value="${esc(F.q)}" placeholder="Texto…"></div>
+    </div>
+    <details class="rcols"><summary>Columnas del informe (${cols.length})</summary><div>${colsDef.map(([k, l]) => `<label class="chk"><input type="checkbox" data-rc="${k}" ${cols.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></details>
+    <div class="wl-wrap" id="repTable"><table class="tbl rtab"><thead><tr>${cols.map(k => `<th data-sort="${k}" class="${NUMC.has(k) ? 'num' : ''}">${colsDef.find(c => c[0] === k)[1]}${sk === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+      <tbody>${body || `<tr><td colspan="${cols.length}" class="empty">Ningún resultado con estos filtros</td></tr>`}</tbody>
+      ${rows.length ? `<tfoot>${totRow(rows, 'Total')}</tfoot>` : ''}</table></div>
+    <p style="color:var(--muted);font-size:12px">${rows.length} ${L ? 'registros' : 'tareas'} · Clic en un encabezado para ordenar · Clic en una fila para abrir la tarea · Los filtros se guardan con el proyecto.</p></div>`;
+  const m = $('#main');
+  const setF = (k, v) => { F[k] = v; save(); renderReports(); };
+  m.onchange = e => { const el = e.target;
+    if (el.dataset.rf) setF(el.dataset.rf, el.value);
+    else if (el.dataset.rc) { const key = L ? 'lcols' : 'cols', k = el.dataset.rc; let cs = F[key].slice(); if (el.checked) cs = colsDef.map(c => c[0]).filter(x => cs.includes(x) || x === k); else cs = cs.filter(x => x !== k); F[key] = cs; save(); renderReports(); $('details.rcols').open = true; } };
+  m.oninput = e => { if (e.target.dataset.rf === 'q') { clearTimeout(m._qt); m._qt = setTimeout(() => { setF('q', e.target.value); const n = $('[data-rf="q"]'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); } };
+  m.onclick = e => {
+    const k = e.target.closest('[data-kind]'); if (k) return setF('kind', k.dataset.kind);
+    const s = e.target.closest('[data-sort]'); if (s) { if (F.sort === s.dataset.sort) F.dir = -F.dir; else { F.sort = s.dataset.sort; F.dir = 1; } save(); return renderReports(); }
+    const x = e.target.closest('[data-rx]');
+    if (x) { const a = x.dataset.rx;
+      if (a === 'reset') { P.report = Object.assign(repDefaults(), { kind: F.kind, cols: F.cols, lcols: F.lcols }); save(); return renderReports(); }
+      if (a === 'csv') return repCSV(rows, cols, colsDef, L);
+      if (a === 'print') return repPrint(F, L); }
+    const r = e.target.closest('tr[data-id]'); if (r) openDrawer(r.dataset.id);
+  };
+}
+function repSummary(F, L) {
+  const parts = [], ph = F.phase && byId(F.phase);
+  if (ph) parts.push('Fase: ' + ph.name); if (F.from) parts.push('Desde ' + fmtD(toDay(F.from))); if (F.to) parts.push('Hasta ' + fmtD(toDay(F.to)));
+  if (!L && F.status) parts.push('Estado: ' + STATUS.find(s => s[0] === F.status)[1]); if (F.unit) parts.push('Unidad: ' + F.unit);
+  if (!L && F.crit) parts.push(F.crit === 'y' ? 'Solo críticas' : 'No críticas'); if (!L && F.cond) parts.push('Condición: ' + $(`[data-rf="cond"] option[value="${F.cond}"]`).textContent);
+  if (F.q) parts.push('Texto: ' + F.q);
+  return parts.join(' · ') || 'Sin filtros';
+}
+function repCSV(rows, cols, colsDef, L) {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const val = (k, v) => v == null ? '' : ['start', 'end', 'bls', 'ble', 'date'].includes(k) ? fmtD(v) : typeof v === 'number' ? String(v).replace('.', ',') : v;
+  const lines = [cols.map(k => colsDef.find(c => c[0] === k)[1]), ...rows.map(r => cols.map(k => val(k, r[k])))];
+  download(fname('csv').replace(/\.csv$/, ` - informe ${L ? 'ejecución' : 'tareas'}.csv`), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+function repPrint(F, L) {
+  const tbl = $('#repTable').innerHTML, f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
+  const d = f.contentDocument; d.open();
+  d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(P.name)} - Informe</title><style>@page{size:landscape;margin:10mm}body{font:11px "Segoe UI",Arial,sans-serif;color:#1e293b}
+    h1{font-size:16px;margin:0 0 2px}p{margin:0 0 10px;color:#64748b}table{border-collapse:collapse;width:100%}th,td{border:1px solid #e2e8f0;padding:4px 6px;text-align:left}th{background:#f1f5f9}
+    .num{text-align:right}.grp td{background:#e2e8f0;font-weight:700}.tot td{font-weight:700;background:#f8fafc}</style></head><body>
+    <h1>${esc(P.name)} · Informe de ${L ? 'registro de ejecución' : 'tareas'}</h1><p>${esc(repSummary(F, L))} · Generado ${fmtL(todayDay())}</p>${tbl}</body></html>`); d.close();
+  setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 2000); }, 300);
+}
+
+
+/* ---------- costos por categoría · valor ganado (EVM) ---------- */
+const CCATS = [['tra', 'Transporte', '#0ea5e9'], ['per', 'Personal', '#8b5cf6'], ['ins', 'Insumos', '#f59e0b'], ['maq', 'Maquinaria y Equipos', '#f97316'],
+  ['cam', 'Campamentos', '#14b8a6'], ['sub', 'Subcontratos', '#ec4899'], ['ing', 'Ingresos', '#10b981']];
+const COSTC = CCATS.filter(c => c[0] !== 'ing');
+const cutDay = () => toDay(P.cut) ?? todayDay();
+const itBAC = it => it.bac != null ? +it.bac || 0 : (+it.qty || 0) * (+it.price || 0);   // compatibilidad con la versión anterior
+const fmtM = v => (Math.round((+v || 0) * 100) / 100).toLocaleString('es-CO');
+const parseM = s => { s = String(s).replace(/[^\d,.-]/g, ''); if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/[.,]/g, ''); return parseFloat(s) || 0; };
+const itAC = it => it.ac != null ? +it.ac || 0 : +it.real || 0;
+function planFrac(t, cut) { const r = R[t.id], d = r.ef - r.es; return d > 0 ? clamp((wi(cut + 1) - r.es) / d, 0, 1) : (wi(cut + 1) > r.es ? 1 : 0); }
+function itemEVM(t, it, cut) { const bac = itBAC(it); return { bac, pv: bac * planFrac(t, cut), ev: bac * (t.progress || 0) / 100, ac: itAC(it) }; }
+// una sola fila fija por categoría de costo; los ingresos se registran como cobros {d: fecha, v: valor}
+function normCosts(t) {
+  const cs = t.costs || [];
+  if (cs.length === COSTC.length && cs.every((it, i) => it.cat === COSTC[i][0] && it.bac != null && it.ac != null && it.qty == null)) return;
+  const m = {}; COSTC.forEach(([k]) => m[k] = { cat: k, bac: 0, ac: 0 });
+  for (const it of cs) { if (it.cat === 'ing') { const v = itAC(it); if (v) (t.cobros = t.cobros || []).push({ d: todayDay(), v }); continue; }
+    const x = m[it.cat]; if (x) { x.bac += itBAC(it); x.ac += itAC(it); } }
+  t.costs = COSTC.map(([k]) => m[k]); t.cobros = t.cobros || [];
+}
+const facOf = t => (t.cobros || []).reduce((s, x) => s + (+x.v || 0), 0);
+function costTot(id, cut = cutDay()) { // PV, EV, AC y BAC por categoría y total de costos; facturación (cobros) y resultado = facturación − AC
+  const r = R[id], z = () => ({ bac: 0, pv: 0, ev: 0, ac: 0 }), o = Object.assign(z(), { cat: {}, fac: 0, res: 0 }); CCATS.forEach(([k]) => o.cat[k] = z());
+  if (!r) return o;
+  const add = t => { (t.costs || []).forEach(it => { const c = o.cat[it.cat]; if (!c || it.cat === 'ing') return; const v = itemEVM(t, it, cut); for (const k in v) { c[k] += v[k]; o[k] += v[k]; } }); o.fac += facOf(t); };
+  const walk = x => { const rx = R[x]; if (!rx) return; if (rx.kids.length) rx.kids.forEach(walk); else add(rx.t); };
+  walk(id); o.res = o.fac - o.ac; return o;
+}
+const evmIdx = k => ({ cv: k.ev - k.ac, sv: k.ev - k.pv, cpi: k.ac ? k.ev / k.ac : null, spi: k.pv ? k.ev / k.pv : null });
+const fIdx = v => v == null ? '—' : v.toFixed(2);
+const cIdx = v => v == null ? '' : v < 1 ? 'var(--crit)' : '#059669';
+const cVar = v => v < -0.5 ? 'var(--crit)' : '#059669';
+const cresBox = k => `<div class="cres"><span>Facturación <b>${money(k.fac)}</b></span><span>− AC <b>${money(k.ac)}</b></span><span class="grow"></span><span>Resultado <b style="color:${cVar(k.res)}">${money(k.res)}</b></span></div>`;
+const cField = (c, f, lbl, hint, val) => `<label class="cf"><span>${lbl}</span><div class="cin"><em>${esc(P.currency || '$')}</em><input class="in ced" inputmode="decimal" data-cc="${c}" data-cf="${f}" value="${fmtM(val)}"></div>${hint ? `<small>${hint}</small>` : ''}</label>`;
+const cCalc = (lbl, hint, val) => `<label class="cf"><span>${lbl}</span><div class="cin"><em>${esc(P.currency || '$')}</em><input class="in ccalc" readonly tabindex="-1" value="${fmtM(val)}"></div>${hint ? `<small>${hint}</small>` : ''}</label>`;
+const cItem = (t, c) => (t.costs || []).find(x => x.cat === c) || { cat: c, bac: 0, ac: 0 };
+function costCfg(t, r) { // presupuesto: BAC por categoría
+  if (r.kids.length) { const k = costTot(t.id); return k.bac ? `<div class="info" style="margin-bottom:12px"><span>Presupuesto (BAC)</span><b>${money(k.bac)}</b></div>` : ''; }
+  const k = costTot(t.id);
+  return `<div class="fld"><label>Presupuesto por categoría (BAC)</label><div class="bgrid">${COSTC.map(([c, l, col]) => `<div class="brow"><span><i class="cdot" style="background:${col}"></i>${l}</span>${cField(c, 'bac', '', '', itBAC(cItem(t, c)))}</div>`).join('')}
+    <div class="brow btot"><span>Total BAC</span><b>${money(k.bac)}</b></div></div></div>`;
+}
+function costCtl(t, r) { // ejecución: AC, PV, EV por categoría, cobros y resultado
+  const cut = cutDay(), cur = esc(P.currency || '$');
+  if (r.kids.length) { const k = costTot(t.id); return k.bac || k.fac || k.ac ? `<div class="info" style="margin-bottom:6px"><span>PV / EV / AC</span><b>${money(k.pv)} / ${money(k.ev)} / ${money(k.ac)}</b></div>${cresBox(k)}` : ''; }
+  const k = costTot(t.id, cut);
+  const cats = COSTC.map(([c, l, col]) => { const v = itemEVM(t, cItem(t, c), cut);
+    return `<div class="ccat"><div class="ccat-h"><i style="background:${col}"></i>${l}<span class="grow"></span><small>BAC ${money(v.bac)}</small></div>
+      <div class="citem"><div class="cgrid">${cCalc('BAC · Costo total', 'ver Configuración inicial', v.bac)}${cField(c, 'ac', 'AC · Costo real', 'gasto registrado', v.ac)}
+        ${cCalc('PV · Valor planificado', `BAC × ${Math.round(planFrac(t, cut) * 100)}% programado`, v.pv)}${cCalc('EV · Valor ganado', `BAC × ${t.progress}% de avance`, v.ev)}</div>
+      <div class="csum"><span>CV <b style="color:${cVar(v.ev - v.ac)}">${money(v.ev - v.ac)}</b></span><span>SV <b style="color:${cVar(v.ev - v.pv)}">${money(v.ev - v.pv)}</b></span></div></div></div>`; }).join('');
+  const cb = t.cobros || [];
+  const ing = `<div class="ccat"><div class="ccat-h"><i style="background:#10b981"></i>Ingresos · facturación<span class="grow"></span><small>${money(k.fac)}</small></div>
+    <div class="citem">${cb.length ? `<div class="cbh"><span>Fecha de cobro</span><span>Valor cobrado</span><span></span></div>` + cb.map((x, i) => `<div class="cbr"><input class="in" type="date" data-bi="${i}" data-bf="d" value="${x.d != null ? iso(x.d) : ''}"><div class="cin"><em>${cur}</em><input class="in ced" inputmode="decimal" data-bi="${i}" data-bf="v" value="${fmtM(x.v)}"></div><button class="x" data-bx="${i}" title="Eliminar cobro">✕</button></div>`).join('') : '<div style="color:var(--muted);font-size:12px">Sin cobros registrados</div>'}
+      <div class="cbr cbnew"><input class="in" type="date" id="cbD" value="${iso(todayDay())}"><div class="cin"><em>${cur}</em><input class="in ced" inputmode="decimal" id="cbV" placeholder="Valor"></div><button class="btn primary" data-cbadd>Registrar</button></div>
+      ${cresBox(k)}</div></div>`;
+  return `<div class="fld"><label>Costos por categoría · valor ganado</label>${cats}${ing}</div>`;
+}
+function cutInput() { return `<label style="display:flex;align-items:center;gap:6px;color:var(--muted)">Fecha de corte <input class="in" type="date" data-cut value="${iso(cutDay())}" style="width:150px"></label>${P.cut ? '<button class="link" data-cutreset>Hoy</button>' : ''}`; }
+function onCutChange(e) { const el = e.target; if (el.dataset && el.dataset.cut != null) { P.cut = el.value || null; if (P.cut && toDay(P.cut) === todayDay()) P.cut = null; save(); render(); return true; } return false; }
+function renderCosts() {
+  const roots = T().filter(t => !t.parent), cut = cutDay(), z = () => ({ bac: 0, pv: 0, ev: 0, ac: 0 }), tot = Object.assign(z(), { cat: {}, fac: 0, res: 0 }); CCATS.forEach(([k]) => tot.cat[k] = z());
+  roots.forEach(t => { const k = costTot(t.id, cut); ['bac', 'pv', 'ev', 'ac', 'fac', 'res'].forEach(x => tot[x] += k[x]); CCATS.forEach(([c]) => { for (const f in tot.cat[c]) tot.cat[c][f] += k.cat[c][f]; }); });
+  const X = evmIdx(tot), kpi = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
+  const rows = []; const walk = (id, lvl) => { const r = R[id], k = costTot(id, cut); if (lvl > 0 || r.kids.length || k.bac || k.fac || k.ac) rows.push([id, lvl, k]); if (!r.t.collapsedCost) r.kids.forEach(x => walk(x, lvl + 1)); };
+  roots.forEach(t => walk(t.id, 0));
+  const evRow = k => { const x = evmIdx(k); return `<td class="num">${money(k.bac)}</td><td class="num">${money(k.pv)}</td><td class="num">${money(k.ev)}</td><td class="num">${money(k.ac)}</td>
+    <td class="num" style="color:${cVar(x.cv)}">${money(x.cv)}</td><td class="num" style="color:${cVar(x.sv)}">${money(x.sv)}</td><td class="num" style="color:${cIdx(x.cpi)}">${fIdx(x.cpi)}</td><td class="num" style="color:${cIdx(x.spi)}">${fIdx(x.spi)}</td>`; };
+  const H = '<th class="num">BAC</th><th class="num">PV</th><th class="num">EV</th><th class="num">AC</th><th class="num">CV</th><th class="num">SV</th><th class="num">CPI</th><th class="num">SPI</th>';
+  $('#main').innerHTML = `<div class="page"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Costos · ${esc(P.name)}</h2><span class="grow"></span>${cutInput()}<button class="btn primary" data-ccsv>Excel (CSV)</button></div>
+    <div class="kpis" style="margin-top:12px">
+      ${kpi('Presupuesto (BAC)', money(tot.bac), 'costo total de las 6 categorías')}
+      ${kpi('Valor planificado (PV)', money(tot.pv), 'programado a la fecha de corte')}
+      ${kpi('Valor ganado (EV)', money(tot.ev), 'costo total × % de avance')}
+      ${kpi('Costo real (AC)', money(tot.ac), 'gasto registrado')}
+      ${kpi('CV = EV − AC', money(X.cv), X.cv < -0.5 ? 'Sobrecosto' : 'Dentro del presupuesto', cVar(X.cv))}
+      ${kpi('SV = EV − PV', money(X.sv), X.sv < -0.5 ? 'Retraso frente al plan' : 'A tiempo o adelantado', cVar(X.sv))}
+      ${kpi('CPI = EV / AC', fIdx(X.cpi), X.cpi == null ? 'sin costo real' : X.cpi < 1 ? 'Ineficiencia en costos' : 'Eficiente en costos', cIdx(X.cpi))}
+      ${kpi('SPI = EV / PV', fIdx(X.spi), X.spi == null ? 'sin valor planificado' : X.spi < 1 ? 'Avance más lento de lo previsto' : 'Avance según o mejor que el plan', cIdx(X.spi))}
+      ${kpi('Facturación', money(tot.fac), 'suma de cobros registrados')}
+      ${kpi('Resultado = Facturación − AC', money(tot.res), tot.res < -0.5 ? 'Pérdida en la ejecución' : 'Ganancia o equilibrio', cVar(tot.res))}
+    </div>
+    <h3>Por categoría</h3>
+    <div class="wl-wrap"><table class="tbl" style="width:100%"><thead><tr><th>Categoría</th>${H}</tr></thead><tbody>
+      ${COSTC.map(([k, l, col]) => `<tr><td><i class="cdot" style="background:${col}"></i>${l}</td>${evRow(tot.cat[k])}</tr>`).join('')}
+      <tr class="tot"><td>Total costos</td>${evRow(tot)}</tr>
+      <tr><td><i class="cdot" style="background:#10b981"></i>Ingresos · facturación</td><td colspan="3"></td><td class="num">${money(tot.fac)}</td><td colspan="4" style="color:var(--muted);font-size:12px">cobros registrados</td></tr>
+      <tr class="tot"><td>Resultado (facturación − AC)</td><td colspan="3"></td><td class="num" style="color:${cVar(tot.res)}">${money(tot.res)}</td><td colspan="4"></td></tr></tbody></table></div>
+    <h3>Por fase y tarea</h3>
+    ${rows.length ? `<div class="wl-wrap"><table class="tbl rtab" style="width:100%"><thead><tr><th>Tarea</th><th class="num">Avance</th>${H}<th class="num">Facturación</th><th class="num">Resultado</th></tr></thead><tbody>
+      ${rows.map(([id, lvl, k]) => { const r = R[id], sum = r.kids.length > 0;
+        return `<tr data-id="${id}" style="${sum ? 'font-weight:600;background:#f8fafc' : ''}"><td style="padding-left:${10 + lvl * 16}px">${sum ? `<span class="tog" data-ctog="${id}">${r.t.collapsedCost ? '▶' : '▼'}</span>` : ''}${r.wbs} ${esc(r.t.name)}</td><td class="num">${r.t.progress}%</td>${k.bac || k.ac ? evRow(k) : '<td colspan="8"></td>'}<td class="num">${k.fac ? money(k.fac) : ''}</td><td class="num" style="color:${cVar(k.res)}">${k.fac || k.ac ? money(k.res) : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>` : '<div class="empty">Aún no hay costos. Abra una tarea (doble clic en el Gantt) y registre BAC, AC y cobros.</div>'}
+    <p style="color:var(--muted);font-size:12px">BAC: costo total registrado en la categoría · PV = BAC × % programado a la fecha de corte (según fechas y duración de la tarea) · EV = BAC × % de avance real · AC = costo real registrado · Resultado = facturación (cobros) − AC. Clic en una tarea para editar sus costos.</p></div>`;
+  const m = $('#main'); m.oninput = null; m.onchange = e => onCutChange(e);
+  m.onclick = e => {
+    if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); }
+    const tg = e.target.closest('[data-ctog]'); if (tg) { const t = byId(tg.dataset.ctog); t.collapsedCost = !t.collapsedCost; return renderCosts(); }
+    if (e.target.closest('[data-ccsv]')) return costCSV();
+    const r = e.target.closest('tr[data-id]'); if (r) openDrawer(r.dataset.id);
+  };
+}
+function costCSV() {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }, n = v => v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ',');
+  const cut = cutDay(), lines = [['Fecha de corte', fmtD(cut)], ['EDT', 'Tarea', 'Fase', 'Categoría', 'Avance %', 'BAC', 'PV', 'EV', 'AC', 'CV', 'SV', 'CPI', 'SPI']], cbl = [];
+  for (const t of T()) { if (R[t.id].kids.length) continue; const ph = phaseOf(t), fase = ph.id === t.id ? '' : ph.name;
+    for (const it of t.costs || []) { if (it.cat === 'ing' || !(itBAC(it) || itAC(it))) continue; const v = itemEVM(t, it, cut), x = evmIdx(v);
+      lines.push([R[t.id].wbs, t.name, fase, (CCATS.find(c => c[0] === it.cat) || [, ''])[1], t.progress, n(v.bac), n(v.pv), n(v.ev), n(v.ac), n(x.cv), n(x.sv), n(x.cpi), n(x.spi)]); }
+    for (const c of t.cobros || []) cbl.push([R[t.id].wbs, t.name, fase, c.d != null ? fmtD(c.d) : '', n(+c.v || 0)]); }
+  const k = { bac: 0, ac: 0, fac: 0 }; T().filter(t => !t.parent).forEach(t => { const x = costTot(t.id, cut); k.bac += x.bac; k.ac += x.ac; k.fac += x.fac; });
+  lines.push([], ['Ingresos · cobros'], ['EDT', 'Tarea', 'Fase', 'Fecha de cobro', 'Valor cobrado'], ...cbl, [], ['Facturación total', n(k.fac)], ['AC total', n(k.ac)], ['Resultado (facturación − AC)', n(k.fac - k.ac)]);
+  download(fname('csv').replace(/\.csv$/, ' - costos EVM.csv'), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+function dwEvm() {
+  const roots = T().filter(t => !t.parent), cut = cutDay(), tot = { bac: 0, pv: 0, ev: 0, ac: 0, fac: 0, res: 0 };
+  roots.forEach(t => { const k = costTot(t.id, cut); for (const f in tot) tot[f] += k[f]; });
+  if (!tot.bac && !tot.fac && !tot.ac) return `<h3>Valor ganado (costos)</h3><div class="empty" style="background:#fff;border:1px solid var(--line);border-radius:12px">Registre el costo total (BAC) y el costo real (AC) por categoría en las tareas para calcular CV, SV, CPI y SPI.</div>`;
+  const X = evmIdx(tot), k = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
+  return `<h3>Valor ganado (costos) · corte ${fmtL(cut)}</h3><div class="kpis">
+    ${k('PV · planificado', money(tot.pv), `de ${money(tot.bac)} (BAC)`)}${k('EV · ganado', money(tot.ev), '')}${k('AC · costo real', money(tot.ac), '')}
+    ${k('CV = EV − AC', money(X.cv), X.cv < -0.5 ? 'Negativo: sobrecosto' : 'Cero o positivo: dentro o por debajo del presupuesto', cVar(X.cv))}
+    ${k('SV = EV − PV', money(X.sv), X.sv < -0.5 ? 'Negativo: retraso frente al plan' : 'Cero o positivo: a tiempo o adelantado', cVar(X.sv))}
+    ${k('CPI = EV / AC', fIdx(X.cpi), X.cpi == null ? 'sin costo real registrado' : X.cpi < 1 ? 'Menor a 1,0: ineficiencia en costos' : 'Mayor o igual a 1,0: eficiente', cIdx(X.cpi))}
+    ${k('SPI = EV / PV', fIdx(X.spi), X.spi == null ? 'sin valor planificado' : X.spi < 1 ? 'Menor a 1,0: avance más lento de lo previsto' : 'Mayor o igual a 1,0: según o mejor que el plan', cIdx(X.spi))}
+    ${k('Facturación', money(tot.fac), 'suma de cobros registrados')}
+    ${k('Resultado = Facturación − AC', money(tot.res), tot.res < -0.5 ? 'Negativo: pérdida en la ejecución' : 'Cero o positivo: ganancia o equilibrio', cVar(tot.res))}
+  </div>`;
+}
+
+/* ---------- proyectos y configuración ---------- */
+function projectsMenu(btn) {
+  openMenu(btn, `<div class="mh">Proyectos</div><button data-m="all" style="${ALL() ? 'font-weight:700;background:var(--sel)' : ''}">Todos los proyectos (consolidado)</button>${DB.projects.map(p => `<button data-m="open:${p.id}" style="${p.id === P.id ? 'font-weight:700;background:var(--sel)' : ''}">${esc(p.name)}</button>`).join('')}
+    <hr><button data-m="psample">+ Nuevo proyecto con plantilla</button><button data-m="pnew" data-blank="1">+ Nuevo proyecto en blanco</button><button data-m="pdup">Duplicar este proyecto</button><button data-m="pdel" style="color:var(--crit)">Eliminar este proyecto</button>`);
+}
+function buildAll() {
+  const cur = P, ids = inAll(), prjs = DB.projects.filter(p => ids.includes(p.id)), first = prjs[0] || newProject('');
+  const A = { id: ALLID, name: 'Todos los proyectos', start: Infinity, workdays: first.workdays.slice(), holidays: [...new Set(prjs.flatMap(p => p.holidays || []))], hpd: first.hpd || 8,
+    currency: first.currency || '$', auto: false, tasks: [], resources: [], baseline: null, zoom: DB.allZoom || 'month', report: DB.allReport, created: 0 };
+  const resMap = {};
+  prjs.forEach((q, qi) => {
+    P = q; buildCal(); compute();
+    A.start = Math.min(A.start, q.start);
+    const rid = 'prj_' + q.id, color = COLORS[qi % COLORS.length];
+    const root = { id: rid, name: q.name, parent: null, start: q.start, dur: 1, milestone: false, progress: 0, status: 'todo', priority: 'normal', color: '#334155', deps: [], res: [], cost: 0, notes: '', collapsed: false, _src: q.id };
+    A.tasks.push(root);
+    const rmap = {};
+    (q.resources || []).forEach(r => { const k = 'res:' + r.name.trim().toLowerCase(); rmap[r.id] = k; if (!resMap[k]) { resMap[k] = Object.assign({}, r, { id: k }); A.resources.push(resMap[k]); } });
+    JSON.parse(JSON.stringify(q.tasks)).forEach(t => { t.parent = t.parent || rid; t._src = q.id; t.res = (t.res || []).map(a => ({ id: rmap[a.id], u: a.u })).filter(a => a.id); A.tasks.push(t); });
+    if (q.baseline) { A.baseline = A.baseline || { date: q.baseline.date, tasks: {} }; Object.assign(A.baseline.tasks, q.baseline.tasks); }
+  });
+  if (!isFinite(A.start)) A.start = todayDay();
+  P = cur; return A;
+}
+function openAll() {
+  if (P && !ALL()) DB.lastProject = P.id;
+  P = buildAll(); DB.current = ALLID;
+  UNDO.length = REDO.length = 0; UI.sel = null; UI.drawer = null; UI.filter = '';
+  buildCal(); compute(); DB.allReport = P.report; save(); mountView(); render();
+}
+function inAll() { return DB.projects.map(p => p.id).filter(id => !DB.allSel || DB.allSel.includes(id)); }
+function renderTree() {
+  const t = $('#tree'); if (!t) return;
+  t.innerHTML = `<div class="tn ${ALL() ? 'on' : ''}" data-scope="${ALLID}" title="Consolidado de todos los proyectos"><span class="tw">▾</span>${ic('fit')}<span>Combinado</span><small>${inAll().length}/${DB.projects.length}</small></div>
+    ${DB.projects.map(p => `<div class="tn ch ${P.id === p.id ? 'on' : ''}" data-scope="${p.id}" title="Clic: ver solo este proyecto · Casilla: incluirlo en el reporte combinado"><input type="checkbox" class="tck" data-inc="${p.id}" ${inAll().includes(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></div>`).join('')}
+    <div class="tn ch add" data-scope="+new"><span class="tw"></span><span>+ Nuevo proyecto</span></div>`;
+}
+function openProject(id) {
+  P = DB.projects.find(p => p.id === id) || DB.projects[0]; DB.current = P.id;
+  UNDO.length = REDO.length = 0; UI.sel = null; UI.drawer = null; UI.filter = '';
+  buildCal(); compute(); save(); mountView(); render();
+  requestAnimationFrame(() => { if (UI.view === 'gantt' && T().length) { const { a } = projSpan(); scrollToDay(Math.min(a, todayDay())); } });
+}
+function settingsModal() {
+  const dn = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  modal('Configuración del proyecto', `
+    <div class="fld"><label>Nombre del proyecto</label><input class="in" id="sName" value="${esc(P.name)}"></div>
+    <div class="two"><div class="fld"><label>Fecha de inicio (nuevas tareas)</label><input class="in" type="date" id="sStart" value="${iso(P.start)}"></div>
+    <div class="fld"><label>Moneda</label><input class="in" id="sCur" value="${esc(P.currency)}"></div></div>
+    <div class="fld"><label>Días laborables</label><div class="days">${[1, 2, 3, 4, 5, 6, 0].map(d => `<label><input type="checkbox" value="${d}" ${P.workdays.includes(d) ? 'checked' : ''}>${dn[d]}</label>`).join('')}</div></div>
+    <div class="two"><div class="fld"><label>Horas por jornada</label><input class="in" type="number" min="1" max="24" id="sHpd" value="${P.hpd || 8}"></div>
+    <div class="fld"><label>Duración por defecto (días)</label><input class="in" type="number" min="1" id="sDef" value="${P.defDur || 3}"></div></div>
+    <div class="fld"><label>Festivos / días no laborables (uno por línea, AAAA-MM-DD o DD/MM/AAAA)</label><textarea class="in" id="sHol" rows="5">${(P.holidays || []).join('\n')}</textarea></div>
+    <div class="fld"><label class="chk" style="padding:0"><input type="checkbox" id="sMove"> Desplazar todo el cronograma a la nueva fecha de inicio</label></div>`,
+    () => {
+      const wd2 = $$('.days input:checked').map(x => +x.value); if (!wd2.length) { toast('Seleccione al menos un día laborable'); return false; }
+      const ns = toDay($('#sStart').value), move = $('#sMove').checked;
+      const hol = $('#sHol').value.split(/\n|,/).map(s => s.trim()).filter(Boolean).map(s => { const d = toDay(s); return d == null ? null : iso(d); }).filter(Boolean);
+      mutate(() => {
+        const { a } = projSpan(), oldWi = T().length ? wi(a) : 0;
+        P.name = $('#sName').value.trim() || P.name; P.currency = $('#sCur').value || '$'; P.hpd = +$('#sHpd').value || 8; P.defDur = +$('#sDef').value || 3;
+        P.workdays = wd2; P.holidays = hol; buildCal();
+        if (ns != null) {
+          if (move && T().length) { const shift = wi(snap(ns)) - oldWi; T().forEach(t => { if (!R[t.id].kids.length) t.start = wd(wi(snap(t.start)) + shift); }); }
+          P.start = ns;
+        }
+      });
+      return true;
+    });
+}
+function modal(title, body, onOk, okLabel = 'Guardar') {
+  const m = $('#modal');
+  m.innerHTML = `<div class="modal"><div class="mh2">${title}<span class="grow"></span><button class="x" data-mx>✕</button></div><div class="mb">${body}</div>
+    <div class="mf"><button class="btn" data-mx>Cancelar</button>${onOk ? `<button class="btn primary" data-mok>${okLabel}</button>` : ''}</div></div>`;
+  m.classList.add('open');
+  m.onclick = e => { if (e.target === m || e.target.closest('[data-mx]')) m.classList.remove('open'); if (e.target.closest('[data-mok]') && onOk() !== false) m.classList.remove('open'); };
+}
+
+/* ---------- menús ---------- */
+function openMenu(btn, html) {
+  const m = $('#menu'); m.innerHTML = html; m.classList.add('open');
+  const r = btn.getBoundingClientRect(); m.style.top = (r.bottom + 6) + 'px';
+  m.style.left = Math.min(r.left, innerWidth - m.offsetWidth - 10) + 'px';
+}
+function closeMenu() { $('#menu').classList.remove('open'); }
+function onMenu(e) {
+  const b = e.target.closest('[data-m]'); if (!b) return; closeMenu();
+  const a = b.dataset.m;
+  if (a.startsWith('open:')) return openProject(a.slice(5));
+  if (a === 'all') return openAll();
+  const fns = {
+    pnew: () => { const p = newProject('Nuevo proyecto'); DB.projects.push(p); openProject(p.id); settingsModal(); },
+    psample: () => { const cur = P; const p = sampleProject(); P = cur; p.name = "Nuevo proyecto"; DB.projects.push(p); openProject(p.id); settingsModal(); },
+    pdup: () => { if (ALL()) return toast('Elija un proyecto');  const p = JSON.parse(JSON.stringify(P)); p.id = uid(); p.name += ' (copia)'; DB.projects.push(p); openProject(p.id); toast('Proyecto duplicado'); },
+    pdel: () => { if (ALL()) return toast('Elija un proyecto');  if (!confirm(`¿Eliminar definitivamente "${P.name}"? Exporte un respaldo JSON antes si lo necesita.`)) return;
+      DB.projects = DB.projects.filter(p => p.id !== P.id); if (!DB.projects.length) DB.projects.push(newProject('Nuevo proyecto')); openProject(DB.projects[0].id); },
+    bsave: saveBaseline, bclear: () => mutate(() => { P.baseline = null; }),
+    xjson: exportJSON, xcsv: exportCSV, xxml: exportXML, xpng: exportPNG, xpdf: exportPDF, imp: () => $('#fileIn').click()
+  };
+  (fns[a] || (() => { }))();
+}
+function ioMenu(btn) {
+  openMenu(btn, `<div class="mh">Exportar</div>
+    <button data-m="xpdf">PDF / Imprimir diagrama</button><button data-m="xpng">Imagen PNG del diagrama</button>
+    <button data-m="xcsv">Excel (CSV)</button><button data-m="xxml">MS Project (XML)</button><button data-m="xjson">Respaldo completo (JSON)</button>
+    <hr><div class="mh">Importar</div><button data-m="imp">Abrir archivo JSON o MS Project XML…</button>`);
+}
+
+/* ---------- exportación ---------- */
+function download(name, data, type) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+const fname = ext => (P.name || 'proyecto').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 60) + '.' + ext;
+function exportJSON() { download(fname('json'), JSON.stringify({ app: 'Cronos Plan', version: 1, project: P }, null, 1), 'application/json'); }
+function exportCSV() {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const rows = [['EDT', 'Nombre', 'Nivel', 'Tipo', 'Inicio', 'Fin', 'Duración (días)', 'Avance %', 'Estado', 'Prioridad', 'Predecesoras', 'Holgura', 'Crítica', 'Costo total (BAC)', 'Inicio LB', 'Fin LB', 'Unidad', 'Cant. programada', 'Cant. ejecutada', 'Latitud (GMS)', 'Longitud (GMS)', 'Latitud (decimal)', 'Longitud (decimal)', 'Notas']];
+  for (const t of T()) {
+    const r = R[t.id], bl = P.baseline && P.baseline.tasks[t.id];
+    rows.push([r.wbs, t.name, r.lvl + 1, r.kids.length ? 'Fase' : t.milestone ? 'Hito' : 'Tarea', fmtD(startDay(r)), fmtD(endDay(r)), durOf(r), t.progress,
+      (STATUS.find(s => s[0] === t.status) || STATUS[0])[1], (PRIORITY.find(s => s[0] === t.priority) || PRIORITY[1])[1],
+      predText(t), r.float, r.crit ? 'Sí' : 'No', Math.round(costTot(t.id).bac), bl ? fmtD(bl.s) : '', bl ? fmtD(bl.e) : '', r.unit === '*' ? '' : r.unit, r.qp || '', r.qp || r.qe ? r.qe : '', hasLL(t) ? fmtDMS(t.lat, true) : '', hasLL(t) ? fmtDMS(t.lon, false) : '', hasLL(t) ? String(t.lat).replace('.', ',') : '', hasLL(t) ? String(t.lon).replace('.', ',') : '', t.notes]);
+  }
+  download(fname('csv'), '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+function exportXML() {
+  const x = s => esc(s);
+  const hpd = +P.hpd || 8, uidMap = {}; T().forEach((t, i) => uidMap[t.id] = i + 1);
+  const dt = (d, end) => iso(d) + (end ? 'T17:00:00' : 'T08:00:00');
+  const typ = { FF: 0, FS: 1, SF: 2, SS: 3 };
+  let tasks = `<Task><UID>0</UID><ID>0</ID><Name>${x(P.name)}</Name><OutlineLevel>0</OutlineLevel><Summary>1</Summary></Task>`;
+  T().forEach((t, i) => {
+    const r = R[t.id], d = durOf(r);
+    tasks += `<Task><UID>${i + 1}</UID><ID>${i + 1}</ID><Name>${x(t.name)}</Name><WBS>${r.wbs}</WBS><OutlineNumber>${r.wbs}</OutlineNumber><OutlineLevel>${r.lvl + 1}</OutlineLevel>
+<Start>${dt(startDay(r))}</Start><Finish>${dt(endDay(r), d > 0)}</Finish><Duration>PT${d * hpd}H0M0S</Duration><DurationFormat>7</DurationFormat>
+<Milestone>${t.milestone ? 1 : 0}</Milestone><Summary>${r.kids.length ? 1 : 0}</Summary><PercentComplete>${t.progress}</PercentComplete><Manual>0</Manual><Notes>${x(t.notes)}</Notes>
+${t.deps.map(dp => `<PredecessorLink><PredecessorUID>${uidMap[dp.id]}</PredecessorUID><Type>${typ[dp.type]}</Type><LinkLag>${(dp.lag || 0) * hpd * 600}</LinkLag><LagFormat>7</LagFormat></PredecessorLink>`).join('')}</Task>\n`;
+  });
+  const res = P.resources.map((rs, i) => `<Resource><UID>${i + 1}</UID><ID>${i + 1}</ID><Name>${x(rs.name)}</Name><Type>1</Type><StandardRate>${+rs.rate || 0}</StandardRate></Resource>`).join('');
+  let asg = '', n = 1;
+  T().forEach(t => (t.res || []).forEach(a => { const ri = P.resources.findIndex(s => s.id === a.id); if (ri >= 0) asg += `<Assignment><UID>${n++}</UID><TaskUID>${uidMap[t.id]}</TaskUID><ResourceUID>${ri + 1}</ResourceUID><Units>${(a.u ?? 100) / 100}</Units></Assignment>`; }));
+  const { a } = projSpan();
+  const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Project xmlns="http://schemas.microsoft.com/project"><Name>${x(P.name)}</Name><Title>${x(P.name)}</Title><StartDate>${dt(a)}</StartDate><ScheduleFromStart>1</ScheduleFromStart>
+<MinutesPerDay>${hpd * 60}</MinutesPerDay><MinutesPerWeek>${hpd * 60 * P.workdays.length}</MinutesPerWeek><DaysPerMonth>20</DaysPerMonth><CurrencySymbol>${x(P.currency)}</CurrencySymbol>
+<Tasks>${tasks}</Tasks><Resources>${res}</Resources><Assignments>${asg}</Assignments></Project>`;
+  download(fname('xml'), xml, 'application/xml');
+}
+function diagramSVG() {
+  const rows = T(), tdy = todayDay(); const { a: a0, b: b0 } = projSpan();
+  const a = a0 - 3, b = b0 + 4, chartW = 1150, ppd = chartW / (b - a), rh = 24, head = 70, top = head + 36;
+  const cols = [[40, 'EDT'], [260, 'Tarea'], [70, 'Inicio'], [70, 'Fin'], [44, 'Días'], [44, '%']], tw = cols.reduce((s, c) => s + c[0], 0);
+  const W = tw + chartW + 20, H = top + rows.length * rh + 30;
+  const tx = (x, y, s, o = '') => `<text x="${x}" y="${y}" ${o}>${esc(s)}</text>`;
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Segoe UI, Arial, sans-serif" font-size="11"><rect width="${W}" height="${H}" fill="#fff"/>`;
+  s += tx(10, 26, P.name, 'font-size="18" font-weight="700" fill="#0f172a"') + tx(10, 46, `${fmtL(a0)} – ${fmtL(b0)} · Generado ${fmtL(tdy)} · Cronos Plan`, 'fill="#64748b"');
+  // encabezado de tabla
+  let x = 10; s += `<rect x="0" y="${head}" width="${W}" height="36" fill="#f1f5f9"/>`;
+  cols.forEach(([w, l]) => { s += tx(x + 4, head + 22, l, 'font-weight="600" fill="#475569"'); x += w; });
+  // escala de tiempo
+  const X = d => tw + 10 + (d - a) * ppd;
+  const u1 = ppd * 30 > 70 ? 'month' : 'quarter', u2 = ppd * 7 > 26 ? 'week' : ppd * 30 > 34 ? 'month' : null;
+  for (let d = a; d < b;) { const n = Math.min(unitNext(d, u1), b); const [y, m] = ymd(d); s += `<line x1="${X(d)}" y1="${head}" x2="${X(d)}" y2="${H - 20}" stroke="#e2e8f0"/>` + tx(X(d) + 3, head + 14, u1 === 'month' ? `${MONTHS[m]} ${y}` : `T${Math.floor(m / 3) + 1} ${y}`, 'font-weight="600" fill="#334155"'); d = n; }
+  if (u2) for (let d = a; d < b;) { const n = Math.min(unitNext(d, u2), b); const [, m, dd] = ymd(d); if (X(n) - X(d) > 18) s += tx(X(d) + 2, head + 31, u2 === 'week' ? `${dd}/${m + 1}` : MONTHS[m], 'font-size="9" fill="#94a3b8"'); d = n; }
+  if (tdy >= a && tdy <= b) s += `<line x1="${X(tdy)}" y1="${head}" x2="${X(tdy)}" y2="${H - 20}" stroke="#f97316" stroke-width="1.5"/>`;
+  const pos = {};
+  rows.forEach((t, i) => {
+    const r = R[t.id], y = top + i * rh, sd = startDay(r), ed = endDay(r), sum = r.kids.length > 0;
+    if (i % 2) s += `<rect x="0" y="${y}" width="${W}" height="${rh}" fill="#f8fafc"/>`;
+    let cx = 10; const vals = [r.wbs, t.name, fmtD(sd), fmtD(ed), durOf(r), t.progress + '%'];
+    cols.forEach(([w], k) => { let v = String(vals[k]); if (k === 1) { const max = Math.floor((w - 8 - r.lvl * 12) / 6.2); if (v.length > max) v = v.slice(0, max - 1) + '…'; }
+      s += tx(cx + 4 + (k === 1 ? r.lvl * 12 : 0), y + 16, v, `fill="#1e293b" ${sum ? 'font-weight="700"' : ''}`); cx += w; });
+    const col = t.color || (sum ? '#334155' : '#14b8a6'), crit = UI.showCrit && r.crit;
+    if (t.milestone) { const mx = X(sd); s += `<path d="M${mx} ${y + 5}l7 7-7 7-7-7z" fill="${crit ? '#e11d48' : '#7c3aed'}"/>`; pos[t.id] = { l: mx - 7, r: mx + 7, y: y + 12 }; }
+    else {
+      const bx = X(sd), bw = Math.max(X(ed + 1) - bx, 3);
+      if (sum) s += `<rect x="${bx}" y="${y + 8}" width="${bw}" height="8" fill="#cbd5e1"/><rect x="${bx}" y="${y + 8}" width="${bw * t.progress / 100}" height="8" fill="#334155"/>`;
+      else s += `<rect x="${bx}" y="${y + 5}" width="${bw}" height="14" rx="3" fill="${col}" fill-opacity=".35" stroke="${crit ? '#e11d48' : col}" stroke-width="${crit ? 1.6 : 1}"/><rect x="${bx}" y="${y + 5}" width="${bw * t.progress / 100}" height="14" rx="3" fill="${col}"/>`;
+      pos[t.id] = { l: bx, r: bx + bw, y: y + 12 };
+    }
+    const bl = UI.showBase && P.baseline && P.baseline.tasks[t.id];
+    if (bl && !t.milestone) s += `<rect x="${X(bl.s)}" y="${y + 20}" width="${Math.max(X(bl.e + 1) - X(bl.s), 2)}" height="3" fill="#94a3b8"/>`;
+  });
+  rows.forEach(t => t.deps.forEach(d => { const A = pos[d.id], B = pos[t.id]; if (!A || !B) return; const x1 = d.type[0] === 'F' ? A.r : A.l, x2 = d.type[1] === 'S' ? B.l : B.r;
+    const ex = x1 + (d.type[0] === 'F' ? 6 : -6); s += `<path d="M${x1} ${A.y}H${ex}V${B.y}H${x2}" fill="none" stroke="#94a3b8" stroke-width="1"/><circle cx="${x2}" cy="${B.y}" r="2" fill="#94a3b8"/>`; }));
+  s += `<line x1="${tw + 10}" y1="${head}" x2="${tw + 10}" y2="${H - 20}" stroke="#cbd5e1"/></svg>`;
+  return { svg: s, W, H };
+}
+function exportPNG() {
+  const { svg, W, H } = diagramSVG(), img = new Image(), sc = 2;
+  img.onload = () => { const c = document.createElement('canvas'); c.width = W * sc; c.height = H * sc; const g = c.getContext('2d'); g.scale(sc, sc); g.drawImage(img, 0, 0); c.toBlob(b => download(fname('png'), b), 'image/png'); };
+  img.onerror = () => toast('No se pudo generar la imagen');
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+function exportPDF() {
+  const { svg } = diagramSVG();
+  const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
+  const d = f.contentDocument; d.open();
+  d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(P.name)}</title><style>@page{size:landscape;margin:8mm}body{margin:0}svg{width:100%;height:auto}</style></head><body>${svg}</body></html>`); d.close();
+  setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 2000); }, 300);
+  toast('Elija "Guardar como PDF" en el diálogo de impresión');
+}
+
+/* ---------- importación ---------- */
+function importFile(file) {
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const txt = String(rd.result); let p;
+      if (/^\s*</.test(txt)) p = importMSP(txt);
+      else { const j = JSON.parse(txt); p = j.project || j; if (!p.tasks) throw new Error('Archivo sin tareas'); }
+      p.id = uid(); if (DB.projects.some(x => x.name === p.name)) p.name += ' (importado)';
+      p.workdays = p.workdays || [1, 2, 3, 4, 5]; p.resources = p.resources || []; p.holidays = p.holidays || []; p.zoom = p.zoom || 'week';
+      DB.projects.push(p); openProject(p.id); toast(`Proyecto "${p.name}" importado`);
+    } catch (e) { toast('No se pudo importar: ' + e.message); }
+  };
+  rd.readAsText(file);
+}
+function importMSP(txt) {
+  const doc = new DOMParser().parseFromString(txt, 'application/xml'); if (doc.querySelector('parsererror')) throw new Error('XML inválido');
+  const g = (el, n) => { const x = el.getElementsByTagName(n)[0]; return x ? x.textContent : ''; };
+  const p = newProject(g(doc.documentElement, 'Name') || g(doc.documentElement, 'Title') || 'Proyecto importado');
+  const cur = P; P = p; buildCal();
+  const mpd = +g(doc.documentElement, 'MinutesPerDay') || 480; p.hpd = mpd / 60;
+  const rmap = {};
+  [...doc.getElementsByTagName('Resource')].forEach((el, i) => { const id = g(el, 'UID'), nm = g(el, 'Name'); if (!nm) return; const r = { id: uid(), name: nm, role: '', rate: +g(el, 'StandardRate') || 0, cap: p.hpd, color: RCOLORS[i % RCOLORS.length] }; p.resources.push(r); rmap[id] = r.id; });
+  const umap = {}, stack = [], links = [];
+  for (const el of doc.getElementsByTagName('Task')) {
+    const lvl = +g(el, 'OutlineLevel'); if (!lvl) continue;
+    const durH = (g(el, 'Duration').match(/PT(\d+(?:\.\d+)?)H/) || [0, 0])[1];
+    const t = newTask({ name: g(el, 'Name') || 'Tarea', start: toDay(g(el, 'Start')) ?? p.start, dur: Math.max(1, Math.round(durH * 60 / mpd)), milestone: g(el, 'Milestone') === '1',
+      progress: +g(el, 'PercentComplete') || 0, notes: g(el, 'Notes') });
+    if (t.milestone) t.dur = 0; setProgress(t, t.progress);
+    while (stack.length && stack[stack.length - 1].lvl >= lvl) stack.pop();
+    t.parent = stack.length ? stack[stack.length - 1].t.id : null; stack.push({ lvl, t });
+    umap[g(el, 'UID')] = t.id; p.tasks.push(t);
+    for (const pl of el.getElementsByTagName('PredecessorLink')) links.push([t, g(pl, 'PredecessorUID'), ['FF', 'FS', 'SF', 'SS'][+g(pl, 'Type')] || 'FS', Math.round((+g(pl, 'LinkLag') || 0) / 600 / p.hpd)]);
+  }
+  links.forEach(([t, pu, ty, lag]) => { if (umap[pu]) t.deps.push({ id: umap[pu], type: ty, lag }); });
+  for (const el of doc.getElementsByTagName('Assignment')) { const t = p.tasks.find(x => x.id === umap[g(el, 'TaskUID')]), r = rmap[g(el, 'ResourceUID')]; if (t && r) t.res.push({ id: r, u: Math.round((+g(el, 'Units') || 1) * 100) }); }
+  if (p.tasks.length) p.start = Math.min(...p.tasks.map(t => t.start));
+  P = cur; if (cur) buildCal(); return p;
+}
+
+/* ---------- localización geográfica (GMS) y módulo GeoEspacial ---------- */
+const GEO_CATS = [['tal', 'Taladros', /taladr/i, '#f97316'], ['geo', 'Geofísica', /geof[ií]s/i, '#8b5cf6'], ['ins', 'In situ', /in\s*-?\s*situ/i, '#0ea5e9']];
+function geoCat(t) { // categoría geo de la tarea (por su nombre o el de sus fases superiores)
+  for (let x = t; x; x = x.parent ? byId(x.parent) : null) { const c = GEO_CATS.find(g => g[2].test(x.name || '')); if (c) return c; }
+  return null;
+}
+const isGeo = t => !!t && !(R[t.id] && R[t.id].kids.length) && !!geoCat(t);
+const hasLL = t => t && t.lat != null && t.lon != null && isFinite(t.lat) && isFinite(t.lon);
+function toDMS(v, lat) {
+  const h = lat ? (v < 0 ? 'S' : 'N') : (v < 0 ? 'O' : 'E'); let a = Math.abs(v), d = Math.floor(a), m = Math.floor((a - d) * 60), s = Math.round(((a - d) * 60 - m) * 60 * 100) / 100;
+  if (s >= 60) { s = 0; m++; } if (m >= 60) { m = 0; d++; }
+  return { d, m, s, h };
+}
+const fmtDMS = (v, lat) => { if (v == null || !isFinite(v)) return ''; const g = toDMS(v, lat); return `${g.d}° ${String(g.m).padStart(2, '0')}' ${g.s.toFixed(2).padStart(5, '0')}" ${g.h}`; };
+const fromDMS = (d, m, s, h) => { const v = Math.abs(+d || 0) + (+m || 0) / 60 + (+s || 0) / 3600; return /[SOW]/i.test(h) ? -v : v; };
+function geoFld(t) { // bloque de entrada de coordenadas en el panel de detalles
+  if (!isGeo(t)) return '';
+  const row = (k, lat) => { const v = t[k], g = v != null && isFinite(v) ? toDMS(v, lat) : { d: '', m: '', s: '', h: lat ? 'N' : 'O' };
+    return `<div class="gms"><span class="gl">${lat ? 'Latitud' : 'Longitud'}</span>
+      <input class="in" type="number" min="0" max="${lat ? 90 : 180}" step="1" data-geo="${k}" data-gp="d" value="${g.d}" placeholder="°" title="Grados"><i>°</i>
+      <input class="in" type="number" min="0" max="59" step="1" data-geo="${k}" data-gp="m" value="${g.m}" placeholder="'" title="Minutos"><i>'</i>
+      <input class="in" type="number" min="0" max="59.999" step="any" data-geo="${k}" data-gp="s" value="${g.s}" placeholder='"' title="Segundos"><i>"</i>
+      <select class="in" data-geo="${k}" data-gp="h">${(lat ? ['N', 'S'] : ['E', 'O']).map(x => `<option ${g.h === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>`; };
+  return `<div class="fld"><label>Localización · ${geoCat(t)[1]} <small style="color:var(--muted)">(grados, minutos, segundos · WGS84)</small></label>
+    ${row('lat', true)}${row('lon', false)}
+    <div style="display:flex;gap:6px;margin-top:6px;align-items:center">${hasLL(t) ? `<small style="color:var(--muted);flex:1">${t.lat.toFixed(6)}, ${t.lon.toFixed(6)}</small><button class="btn" data-geomap>Ver en mapa</button><button class="btn" data-geoclr>Borrar</button>` : '<small style="color:var(--muted)">Sin coordenadas. También puede ubicarla con clic en el módulo GeoEspacial.</small>'}</div></div>`;
+}
+function onGeoInput(t, el) { // lee la fila completa (lat o lon) y guarda en grados decimales
+  const k = el.dataset.geo, lat = k === 'lat', p = {}; $$(`[data-geo="${k}"]`, $('#drawer')).forEach(x => p[x.dataset.gp] = x.value);
+  if (p.d === '' && p.m === '' && p.s === '') return mutate(() => { t[k] = null; });
+  const d = +p.d || 0, m = +p.m || 0, s = +p.s || 0;
+  if (d < 0 || m < 0 || s < 0 || m >= 60 || s >= 60) { toast('Minutos y segundos deben estar entre 0 y 59'); return render(); }
+  const v = fromDMS(d, m, s, p.h);
+  if (Math.abs(v) > (lat ? 90 : 180)) { toast(lat ? 'La latitud no puede superar 90°' : 'La longitud no puede superar 180°'); return render(); }
+  mutate(() => { t[k] = Math.round(v * 1e8) / 1e8; });
+}
+
+// --- vista GeoEspacial (Leaflet + cartografía libre, carga bajo demanda) ---
+const GEO = { map: null, layer: null, mk: {}, pick: null, fit: true };
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L && L.map) return Promise.resolve();
+  if (leafletP) return leafletP;
+  // primero la copia local (lib/leaflet), si falta se usa el CDN
+  const get = (base, ok, ko) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = base + 'leaflet.css'; document.head.appendChild(css);
+    const s = document.createElement('script'); s.src = base + 'leaflet.js'; s.onload = ok; s.onerror = () => { css.remove(); s.remove(); ko(); }; document.head.appendChild(s);
+  };
+  leafletP = new Promise((ok, ko) => get('lib/leaflet/', ok, () => get('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/', ok, () => { leafletP = null; ko(); })));
+  return leafletP;
+}
+function geoBases() { // solo servicios Esri sin clave de API (CARTO exige clave y OpenStreetMap bloquea páginas abiertas como archivo local)
+  const E = 'https://server.arcgisonline.com/ArcGIS/rest/services/', tl = (svc, o) => L.tileLayer(E + svc + '/MapServer/tile/{z}/{y}/{x}', Object.assign({ maxZoom: 20, maxNativeZoom: 16 }, o));
+  const att = 'Mapa &copy; Esri, HERE, Garmin, &copy; colaboradores de OpenStreetMap', img = 'Imágenes &copy; Esri, Maxar, Earthstar Geographics';
+  return {
+    'Calles': tl('World_Street_Map', { attribution: att, maxNativeZoom: 17 }),
+    'Satélite': L.layerGroup([tl('World_Imagery', { attribution: img, maxNativeZoom: 18 }), tl('Reference/World_Boundaries_and_Places', { maxNativeZoom: 16 })]),
+    'Satélite sin etiquetas': tl('World_Imagery', { attribution: img, maxNativeZoom: 18 }),
+    'Topográfico': tl('World_Topo_Map', { attribution: att }),
+    'Gris claro': L.layerGroup([tl('Canvas/World_Light_Gray_Base', { attribution: att }), tl('Canvas/World_Light_Gray_Reference')])
+  };
+}
+const geoTasks = () => T().filter(isGeo);
+function geoFilter() { const F = UI.geoF = UI.geoF || { cats: GEO_CATS.map(g => g[0]), status: '' }; return F; }
+function geoShown() { const F = geoFilter(); return geoTasks().filter(t => F.cats.includes(geoCat(t)[0]) && (!F.status || t.status === F.status)); }
+function geoPopup(t) {
+  const r = R[t.id], c = geoCat(t), st = STATUS.find(s => s[0] === t.status) || STATUS[0], src = ALL() ? DB.projects.find(p => p.id === t._src) : null;
+  return `<div class="gpop"><div class="gp-h" style="border-color:${c[3]}"><b>${esc(t.name)}</b><small>${c[1]} · EDT ${r.wbs}${src ? ' · ' + esc(src.name) : ''}</small></div>
+    <table><tr><td>Latitud</td><td>${fmtDMS(t.lat, true)}</td></tr><tr><td>Longitud</td><td>${fmtDMS(t.lon, false)}</td></tr>
+    <tr><td>Fechas</td><td>${fmtD(startDay(r))} – ${fmtD(endDay(r))} (${durOf(r)} d)</td></tr>
+    <tr><td>Estado</td><td><span class="dot" style="background:${st[2]}"></span>${st[1]} · ${t.progress}%</td></tr>
+    ${+t.qp > 0 ? `<tr><td>Cantidad</td><td>${fmtQ(qExec(t))} de ${fmtQ(+t.qp)} ${esc(t.unit || '')}</td></tr>` : ''}
+    ${t.notes ? `<tr><td>Notas</td><td>${esc(t.notes).slice(0, 160)}</td></tr>` : ''}</table>
+    <div class="gp-f"><button class="btn primary" data-gopen="${t.id}">Detalles</button><button class="btn" data-ggantt="${t.id}">Ver en Gantt</button><a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${t.lat},${t.lon}">Google Maps</a></div></div>`;
+}
+function renderGeo() {
+  const m = $('#main');
+  if (!$('#geoMap', m)) {
+    if (GEO.map) { GEO.map.remove(); GEO.map = null; }
+    m.innerHTML = `<div class="geo"><div class="geo-side" id="geoSide"></div><div class="geo-map" id="geoMap"><div class="geo-msg">Cargando cartografía…</div></div></div>`;
+    $('#geoSide').addEventListener('click', onGeoSide); $('#geoSide').addEventListener('change', onGeoSide);
+    GEO.fit = true;
+  }
+  renderGeoSide();
+  loadLeaflet().then(() => { if (UI.view === 'geo') drawGeo(); }).catch(() => {
+    const g = $('#geoMap'); if (g) g.innerHTML = '<div class="geo-msg">No se pudo cargar el mapa. El módulo GeoEspacial necesita conexión a internet para la cartografía; el resto de la app funciona sin ella.</div>'; });
+}
+function drawGeo() {
+  const el = $('#geoMap'); if (!el) return;
+  if (!GEO.map) {
+    el.innerHTML = '';
+    const map = GEO.map = L.map(el, { zoomControl: true, worldCopyJump: true }).setView([4.6, -74.08], 6);
+    const B = geoBases(), bk = B[DB.geoBase] ? DB.geoBase : 'Calles'; B[bk].addTo(map);
+    L.control.layers(B, null, { position: 'topright' }).addTo(map);
+    map.on('baselayerchange', e => { DB.geoBase = e.name; save(); });
+    L.control.scale({ imperial: false }).addTo(map);
+    const pos = L.control({ position: 'bottomright' }); pos.onAdd = () => { const d = L.DomUtil.create('div', 'geo-pos'); d.id = 'geoPos'; d.textContent = 'Mueva el cursor sobre el mapa'; return d; }; pos.addTo(map);
+    map.on('mousemove', e => { const d = $('#geoPos'); if (d) d.textContent = `${fmtDMS(e.latlng.lat, true)}   ${fmtDMS(L.Util.wrapNum(e.latlng.lng, [-180, 180], true), false)}`; });
+    map.on('click', e => { if (!GEO.pick) return; const id = GEO.pick, t = byId(id); geoPick(null); if (!t) return;
+      const lon = L.Util.wrapNum(e.latlng.lng, [-180, 180], true); mutate(() => { t.lat = Math.round(e.latlng.lat * 1e8) / 1e8; t.lon = Math.round(lon * 1e8) / 1e8; }); toast('Ubicación guardada: ' + t.name); });
+    map.on('popupopen', e => { const b = e.popup.getElement().querySelector('[data-gopen]'); if (b) b.onclick = () => openDrawer(b.dataset.gopen); const g = e.popup.getElement().querySelector('[data-ggantt]'); if (g) g.onclick = () => geoToGantt(g.dataset.ggantt); });
+    GEO.layer = L.featureGroup().addTo(map);
+  }
+  GEO.layer.clearLayers(); GEO.mk = {};
+  geoShown().filter(hasLL).forEach(t => {
+    const c = geoCat(t), sel = UI.sel === t.id, st = STATUS.find(s => s[0] === t.status) || STATUS[0];
+    const mk = L.circleMarker([t.lat, t.lon], { radius: sel ? 11 : 8, color: sel ? '#0f172a' : '#fff', weight: sel ? 3 : 2, fillColor: c[3], fillOpacity: .95 })
+      .bindPopup(geoPopup(t), { maxWidth: 320, minWidth: 250 }).bindTooltip(`${esc(t.name)} · ${st[1]}`, { direction: 'top', offset: [0, -8] }).addTo(GEO.layer);
+    mk.on('click', () => { if (UI.sel !== t.id) { UI.sel = t.id; renderGeoSide(); } });
+    GEO.mk[t.id] = mk;
+  });
+  setTimeout(() => { if (!GEO.map) return; GEO.map.invalidateSize(); if (GEO.fit) { GEO.fit = false; geoFit(); } }, 30);
+}
+function geoToGantt(id) { // abre la tarea en el módulo Gantt (expande sus fases, la selecciona y la centra)
+  const t = byId(id); if (!t) return;
+  for (let x = t.parent ? byId(t.parent) : null; x; x = x.parent ? byId(x.parent) : null) x.collapsed = false;
+  UI.filter = ''; UI.sel = id; setView('gantt');
+  requestAnimationFrame(() => { scrollToRow(id); scrollToDay(startDay(R[id]), true); select(id); });
+}
+function geoFit() { if (!GEO.map) return; const b = GEO.layer.getBounds(); if (b.isValid()) GEO.map.fitBounds(b.pad(0.25), { maxZoom: 16 }); }
+function geoFocus(id) { const t = byId(id); if (!GEO.map || !hasLL(t)) return; UI.sel = id; drawGeo(); renderGeoSide(); GEO.map.setView([t.lat, t.lon], Math.max(GEO.map.getZoom(), 15)); GEO.mk[id] && GEO.mk[id].openPopup(); }
+function geoPick(id) { GEO.pick = id; const el = $('#geoMap'); if (el) el.classList.toggle('picking', !!id); renderGeoSide(); if (id) toast('Haga clic en el mapa para ubicar la tarea (Esc para cancelar)'); }
+function renderGeoSide() {
+  const s = $('#geoSide'); if (!s) return; const F = geoFilter(), all = geoTasks(), shown = geoShown(), n = shown.filter(hasLL).length;
+  const anyOpen = GEO_CATS.some(g => F.cats.includes(g[0]) && !(UI.geoCol || {})[g[0]]);
+  s.innerHTML = `<div class="gs-h"><div style="display:flex;align-items:center"><b style="flex:1">GeoEspacial</b><button class="link" data-gcolall="${anyOpen ? 1 : 0}">${anyOpen ? 'Contraer todo' : 'Expandir todo'}</button></div><small>${n} de ${shown.length} tareas ubicadas</small></div>
+    <div class="gs-f">${GEO_CATS.map(([k, l, , c]) => `<label class="chk"><input type="checkbox" data-gcat="${k}" ${F.cats.includes(k) ? 'checked' : ''}><span class="dot" style="background:${c}"></span>${l}</label>`).join('')}
+      <select class="in" data-gst><option value="">Todos los estados</option>${STATUS.map(([k, l]) => `<option value="${k}" ${F.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div class="gs-l">${!all.length ? '<div class="gs-empty">No hay tareas en fases Taladros, Geofísica o In situ.</div>' : GEO_CATS.filter(g => F.cats.includes(g[0])).map(([k, l, , c]) => {
+      const ts = shown.filter(t => geoCat(t)[0] === k); if (!ts.length) return '';
+      const col = (UI.geoCol || {})[k];
+      return `<div class="gs-g ${col ? 'shut' : ''}" data-gcol="${k}" style="color:${c}" title="Clic para ${col ? 'expandir' : 'contraer'}"><span class="tw">▾</span>${l} <small>${ts.filter(hasLL).length}/${ts.length}</small></div>` + (col ? '' : ts.map(t => `<div class="gs-i ${UI.sel === t.id ? 'on' : ''} ${GEO.pick === t.id ? 'pk' : ''}" data-gid="${t.id}">
+        <span class="dot" style="background:${hasLL(t) ? c : 'transparent'};border:2px solid ${c}"></span>
+        <div><div class="gs-n">${esc(t.name)}</div><small>${hasLL(t) ? fmtDMS(t.lat, true) + ' · ' + fmtDMS(t.lon, false) : 'Sin ubicación'}</small></div>
+        ${ALL() ? '' : `<button class="link" data-gpick="${t.id}" title="Clic en el mapa para ubicar">${GEO.pick === t.id ? 'Cancelar' : hasLL(t) ? 'Mover' : 'Ubicar'}</button>`}</div>`).join('')); }).join('')}</div>`;
+}
+function onGeoSide(e) {
+  const el = e.target, F = geoFilter();
+  if (e.type === 'change') {
+    if (el.dataset.gcat) { F.cats = el.checked ? [...new Set([...F.cats, el.dataset.gcat])] : F.cats.filter(x => x !== el.dataset.gcat); }
+    else if (el.dataset.gst != null) F.status = el.value; else return;
+    save(); GEO.fit = true; renderGeoSide(); if (GEO.map) drawGeo(); return;
+  }
+  const ca = el.closest('[data-gcolall]'); if (ca) { UI.geoCol = {}; if (ca.dataset.gcolall === '1') GEO_CATS.forEach(g => UI.geoCol[g[0]] = true); return renderGeoSide(); }
+  const gc = el.closest('[data-gcol]'); if (gc) { const c = UI.geoCol = UI.geoCol || {}; c[gc.dataset.gcol] = !c[gc.dataset.gcol]; return renderGeoSide(); }
+  const pk = el.closest('[data-gpick]'); if (pk) { e.stopPropagation(); return geoPick(GEO.pick === pk.dataset.gpick ? null : pk.dataset.gpick); }
+  const it = el.closest('[data-gid]'); if (!it) return; const t = byId(it.dataset.gid);
+  if (hasLL(t)) geoFocus(t.id); else { UI.sel = t.id; renderGeoSide(); toast('Tarea sin coordenadas: use "Ubicar" o escríbalas en los detalles'); }
+  if (e.detail === 2) openDrawer(t.id);
+}
+function geoKML() {
+  const pts = geoShown().filter(hasLL); if (!pts.length) return toast('No hay tareas con coordenadas para exportar');
+  const x = s => esc(s);
+  const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${x(P.name)} · GeoEspacial</name>
+${GEO_CATS.map(([k, , , c]) => `<Style id="${k}"><IconStyle><color>ff${c.slice(5, 7)}${c.slice(3, 5)}${c.slice(1, 3)}</color><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-circle.png</href></Icon></IconStyle></Style>`).join('\n')}
+${GEO_CATS.map(([k, l]) => { const ts = pts.filter(t => geoCat(t)[0] === k); return ts.length ? `<Folder><name>${l}</name>${ts.map(t => { const r = R[t.id];
+    return `<Placemark><name>${x(t.name)}</name><styleUrl>#${k}</styleUrl><description>${x(`EDT ${r.wbs} · ${fmtD(startDay(r))} – ${fmtD(endDay(r))} · Avance ${t.progress}% · Lat ${fmtDMS(t.lat, true)} · Lon ${fmtDMS(t.lon, false)}`)}</description><Point><coordinates>${t.lon},${t.lat},0</coordinates></Point></Placemark>`; }).join('\n')}</Folder>` : ''; }).join('\n')}
+</Document></kml>`;
+  download(fname('kml'), kml, 'application/vnd.google-earth.kml+xml');
+}
+function geoCSV() {
+  const pts = geoShown(); if (!pts.length) return toast('No hay tareas GeoEspaciales');
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const rows = [['EDT', 'Tarea', 'Categoría', 'Latitud (GMS)', 'Longitud (GMS)', 'Latitud (decimal)', 'Longitud (decimal)', 'Inicio', 'Fin', 'Avance %', 'Estado']];
+  pts.forEach(t => { const r = R[t.id]; rows.push([r.wbs, t.name, geoCat(t)[1], fmtDMS(t.lat, true), fmtDMS(t.lon, false), hasLL(t) ? t.lat : '', hasLL(t) ? t.lon : '', fmtD(startDay(r)), fmtD(endDay(r)), t.progress, (STATUS.find(s => s[0] === t.status) || STATUS[0])[1]]); });
+  download(fname('csv').replace(/\.csv$/, ' - geoespacial.csv'), '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+
+/* ---------- plantilla por defecto ---------- */
+function sampleProject() {
+  const p = newProject('Plantilla de proyecto'); const cur = P; P = p; buildCal();
+  const n3 = [1, 2, 3];
+  const gen = n => n3.map(i => 'Tarea ' + i), cod = k => n3.map(i => `${k}-XXX-${String(i).padStart(3, '0')}`);
+  // [fase, subtareas, color]
+  const L = [['Preliminares y/o Precontractuales', gen(), '#64748b'], ['Taladros', cod('TAL'), '#f97316'], ['Geofísica', cod('GEO'), '#8b5cf6'],
+    ['In situ', cod('INS'), '#0ea5e9'], ['Laboratorio', cod('LAB'), '#10b981'], ['Informes', gen(), '#ec4899']];
+  const ph = [], sub = [];
+  L.forEach(([name, subs, color]) => {
+    const f = newTask({ name, start: p.start, color }); p.tasks.push(f); ph.push(f.id);
+    const ids = [];
+    subs.forEach((s, i) => { const t = newTask({ name: s, parent: f.id, start: p.start, dur: 5, color, deps: i ? [{ id: ids[i - 1], type: 'FS', lag: 0 }] : [] }); ids.push(t.id); p.tasks.push(t); });
+    sub.push(ids);
+  });
+  // relaciones entre fases (sobre la primera subtarea de cada fase)
+  const first = i => p.tasks.find(t => t.id === sub[i][0]);
+  first(1).deps.push({ id: ph[0], type: 'FS', lag: 0 });
+  first(2).deps.push({ id: sub[1][0], type: 'SS', lag: 0 });
+  first(3).deps.push({ id: sub[1][0], type: 'SS', lag: 2 });
+  first(4).deps.push({ id: sub[1][0], type: 'SS', lag: 3 });
+  first(5).deps.push({ id: ph[2], type: 'FS', lag: 0 }, { id: ph[3], type: 'FS', lag: 0 }, { id: ph[4], type: 'FS', lag: 0 });
+  compute();
+  P = cur; if (cur) { buildCal(); compute(); }
+  return p;
+}
+
+/* ---------- avisos ---------- */
+let toastT;
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function tip(e, m) { const t = $('#tip'); t.textContent = m; t.style.display = 'block'; t.style.left = Math.min(e.clientX + 14, innerWidth - t.offsetWidth - 8) + 'px'; t.style.top = (e.clientY + 18) + 'px'; }
+function hideTip() { $('#tip').style.display = 'none'; }
+
+/* ---------- teclado ---------- */
+function onKey(e) {
+  if (e.key === 'Escape' && GEO.pick) { geoPick(null); return; }
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if ($('#modal').classList.contains('open')) { if (e.key === 'Escape') $('#modal').classList.remove('open'); return; }
+  const k = e.key, ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && k.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+  if (ctrl && k.toLowerCase() === 'y') { e.preventDefault(); return redo(); }
+  if (k === 'Escape') { closeMenu(); closePop(); if (UI.drawer) { UI.drawer = null; renderDrawer(); } return; }
+  if (UI.view !== 'gantt') return;
+  if (k === 'Insert' || (ctrl && k === 'Enter')) { e.preventDefault(); return addTask(false); }
+  if (!UI.sel || !byId(UI.sel)) return;
+  if (k === 'Tab') { e.preventDefault(); return e.shiftKey ? outdent() : indent(); }
+  if (k === 'Delete') { e.preventDefault(); return delTasks(); }
+  if (ALL()) { if (k === 'Enter') openDrawer(UI.sel); else if (k !== 'ArrowUp' && k !== 'ArrowDown') return; }
+  if (k === 'Enter' || k === 'F2') { e.preventDefault(); return editCell(UI.sel, 'name'); }
+  if (e.altKey && (k === 'ArrowUp' || k === 'ArrowDown')) { e.preventDefault(); return moveRow(k === 'ArrowUp' ? -1 : 1); }
+  if (k === 'ArrowUp' || k === 'ArrowDown') {
+    e.preventDefault(); const rows = visibleRows(), i = rows.findIndex(t => t.id === UI.sel), n = rows[clamp(i + (k === 'ArrowUp' ? -1 : 1), 0, rows.length - 1)];
+    if (n) select(n.id, true);
+  }
+  if (k === 'ArrowLeft' || k === 'ArrowRight') { const t = byId(UI.sel); if (isSum(t.id)) { t.collapsed = k === 'ArrowLeft'; save(); render(); } }
+}
+
+function applySide() { const s = $('#tabs'); s.style.width = UI.sideW + '%'; s.classList.toggle('mini', s.getBoundingClientRect().width < 120); }
+/* ---------- arranque ---------- */
+function init() {
+  DB = load(); Object.assign(UI, DB.ui || {}); if (!(DB.ui || {}).q) UI.gridW = Math.max(UI.gridW, 980);
+  $('#tabs').onclick = e => {
+    const inc = e.target.closest('[data-inc]'); if (inc && e.type !== 'click') return;
+    if (inc) { e.stopPropagation(); let s2 = inAll(); s2 = inc.checked ? [...new Set([...s2, inc.dataset.inc])] : s2.filter(x => x !== inc.dataset.inc);
+      if (!s2.length) { inc.checked = true; return toast('Deje al menos un proyecto seleccionado'); }
+      DB.allSel = s2.length === DB.projects.length ? null : s2; return openAll(); }
+    const s = e.target.closest('[data-scope]');
+    if (s) { const id = s.dataset.scope; if (id === ALLID) return openAll(); if (id === '+new') { const cur = P; const p = sampleProject(); P = cur; p.name = 'Nuevo proyecto'; DB.projects.push(p); openProject(p.id); return settingsModal(); } return openProject(id); }
+    const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); };
+  $('#toolbar').addEventListener('click', onToolbar); $('#toolbar').addEventListener('change', onToolbar);
+  $('#drawer').addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) (UI.drSec = UI.drSec || {})[d.dataset.sec] = d.open; }, true); $('#drawer').addEventListener('click', onDrawer); $('#drawer').addEventListener('change', onDrawer); $('#drawer').addEventListener('input', onDrawer);
+  $('#menu').addEventListener('click', onMenu);
+  $('#projBtn').onclick = e => { e.stopPropagation(); projectsMenu($('#projBtn')); };
+  $('#ioBtn').onclick = e => { e.stopPropagation(); ioMenu($('#ioBtn')); };
+  $('#settingsBtn').onclick = () => ALL() ? toast('Elija un proyecto en el árbol para configurarlo') : settingsModal();
+  applySide();
+  const ss = $('#sideSplit');
+  ss.addEventListener('pointerdown', e => { ss.setPointerCapture(e.pointerId); ss.classList.add('drag');
+    ss.onpointermove = ev => { UI.sideW = clamp(ev.clientX / innerWidth * 100, 3, 45); applySide(); };
+    ss.onpointerup = () => { ss.classList.remove('drag'); ss.onpointermove = ss.onpointerup = null; save(); render(); }; });
+  ss.addEventListener('dblclick', () => { UI.sideW = UI.sideW > 6 ? 4 : 15; applySide(); save(); render(); });
+  const ds = $('#drSplit');
+  ds.addEventListener('pointerdown', e => { ds.setPointerCapture(e.pointerId); ds.classList.add('drag'); const x0 = e.clientX, w0 = UI.drW || 380;
+    ds.onpointermove = ev => { UI.drW = clamp(w0 + ev.clientX - x0, 300, Math.max(320, innerWidth * 0.45)); $('#drawer').style.width = UI.drW + 'px'; };
+    ds.onpointerup = () => { ds.classList.remove('drag'); ds.onpointermove = ds.onpointerup = null; save(); render(); }; });
+  $('#fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#menu') && !e.target.closest('#projBtn,#ioBtn,[data-a="baseline"]')) closeMenu();
+    if (!e.target.closest('#pop') && !e.target.closest('path.hit')) closePop();
+  });
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('resize', () => { applySide(); if (UI.view === 'gantt') render(); });
+  window.addEventListener('beforeunload', () => { try { localStorage.setItem(STORE, JSON.stringify(DB)); } catch (e) { } });
+  if (DB.current === ALLID) { P = DB.projects[0]; openAll(); } else openProject(DB.current);
+}
+document.addEventListener('DOMContentLoaded', init);
