@@ -221,7 +221,7 @@ function load() {
 let saveT;
 function save() {
   GVER++; if (DB.projects) catMigrate();
-  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, geoCol: UI.geoCol, repAdv: UI.repAdv, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
@@ -1444,12 +1444,46 @@ const RCOLS = [
   ['unit', 'Unidad'], ['qp', 'Cant. programada'], ['qe', 'Cant. ejecutada'], ['qpct', '% cantidad'], ['qpend', 'Cant. pendiente'], ['bac', 'Costo total (BAC)'], ['pv', 'PV'], ['ev', 'EV'], ['ac', 'AC'], ['cv', 'CV'], ['sv', 'SV'], ['cpi', 'CPI'], ['spi', 'SPI'], ['ib', 'Facturación (cobros)'], ['ia', 'Resultado (fact. − AC)'],
   ['lat', 'Latitud (GMS)'], ['lon', 'Longitud (GMS)'], ['bls', 'Inicio LB'], ['ble', 'Fin LB'], ['blv', 'Var. fin (días)'], ['late', 'Atrasada'], ['notes', 'Notas']];
 const LCOLS = [['date', 'Fecha'], ['wbs', 'EDT'], ['name', 'Tarea'], ['phase', 'Fase'], ['unit', 'Unidad'], ['q', 'Cantidad'], ['acc', 'Acumulado tarea'], ['pct', '% tarea']];
+// secciones del selector de columnas
+const RGROUPS = [
+  ['Identificación', ['wbs', 'name', 'phase', 'type']],
+  ['Programación', ['start', 'end', 'dur', 'pred']],
+  ['Avance y estado', ['prog', 'status', 'priority', 'late']],
+  ['Ruta crítica', ['float', 'crit']],
+  ['Cantidades', ['unit', 'qp', 'qe', 'qpct', 'qpend']],
+  ['Costos · valor ganado', ['bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'cpi', 'spi']],
+  ['Facturación y resultado', ['ib', 'ia']],
+  ['Línea base', ['bls', 'ble', 'blv']],
+  ['Ubicación', ['lat', 'lon']],
+  ['Otros', ['notes']]];
+const LGROUPS = [['Registro', ['date', 'q', 'acc', 'pct']], ['Tarea', ['wbs', 'name', 'phase', 'unit']]];
+// vistas rápidas: conjuntos de columnas listos
+const RPRESETS = [
+  ['General', ['wbs', 'name', 'phase', 'start', 'end', 'dur', 'prog', 'status']],
+  ['Cantidades', ['wbs', 'name', 'phase', 'unit', 'qp', 'qe', 'qpct', 'qpend', 'prog']],
+  ['Costos (EVM)', ['wbs', 'name', 'phase', 'prog', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'cpi', 'spi']],
+  ['Facturación', ['wbs', 'name', 'phase', 'prog', 'ac', 'ib', 'ia']],
+  ['Ruta crítica', ['wbs', 'name', 'start', 'end', 'dur', 'pred', 'float', 'crit']],
+  ['Línea base', ['wbs', 'name', 'start', 'end', 'bls', 'ble', 'blv', 'late']],
+  ['Ubicación', ['wbs', 'name', 'phase', 'lat', 'lon', 'status', 'prog']]];
+const RCONDS = [['', 'Cualquiera'], ['late', 'Atrasadas'], ['now', 'En ejecución hoy'], ['qty', 'Con cantidad programada'], ['exec', 'Con cantidad ejecutada'], ['noexec', 'Programadas sin ejecución'], ['delay', 'Retrasadas vs. línea base']];
+const RTYPES = [['leaf', 'Tareas e hitos'], ['task', 'Solo tareas'], ['ms', 'Solo hitos'], ['sum', 'Solo fases'], ['all', 'Todo']];
 const MONEYC = new Set(['cost', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia']);
 const NUMC = new Set(['bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'cpi', 'spi', 'ib', 'ia', 'dur', 'prog', 'float', 'qp', 'qe', 'qpct', 'qpend', 'cost', 'blv', 'q', 'acc', 'pct']);
 function repDefaults() {
-  return { kind: 'tasks', phase: '', from: '', to: '', status: '', priority: '', res: '', unit: '', type: 'leaf', crit: '', pmin: 0, pmax: 100, cond: '', q: '', group: '', sort: 'wbs', dir: 1,
+  return { kind: 'tasks', phase: '', from: '', to: '', per: '', status: '', priority: '', res: '', unit: '', type: 'leaf', crit: '', pmin: 0, pmax: 100, cond: '', q: '', group: '', sort: 'wbs', dir: 1,
     cols: ['wbs', 'name', 'phase', 'start', 'end', 'dur', 'prog', 'status', 'unit', 'qp', 'qe', 'qpct'], lcols: LCOLS.map(x => x[0]) };
 }
+// rango de fechas de los periodos rápidos
+function repPeriod(k) {
+  const d = todayDay(), [y, m] = ymd(d), w0 = d - ((dow(d) + 6) % 7);
+  if (k === 'week') return [w0, w0 + 6];
+  if (k === 'month') return [dayOf(y, m, 1), dayOf(y, m + 1, 0)];
+  if (k === 'n30') return [d, d + 30];
+  if (k === 'p30') return [d - 30, d];
+  return null;
+}
+const RPERS = [['', 'Todo'], ['week', 'Esta semana'], ['month', 'Este mes'], ['n30', 'Próx. 30 días'], ['p30', 'Últimos 30 días']];
 function phaseOf(t) { let x = t; while (x.parent) x = byId(x.parent); return x; }
 function repRow(t) {
   const r = R[t.id], bl = P.baseline && P.baseline.tasks[t.id], sum = r.kids.length > 0, tdy = todayDay(), ph = phaseOf(t);
@@ -1501,9 +1535,28 @@ function repFmt(k, v) {
   if (NUMC.has(k)) return fmtQ(v);
   return String(v);
 }
+// filtros activos: [clave, texto] (para chips, contador y resumen impreso)
+function repActive(F, L) {
+  const out = [], ph = F.phase && byId(F.phase), lb = (list, v) => (list.find(x => x[0] === v) || [, v])[1];
+  if (F.q) out.push(['q', 'Texto: “' + F.q + '”']);
+  if (ph) out.push(['phase', (ALL() ? 'Proyecto: ' : 'Fase: ') + ph.name]);
+  if (F.from || F.to) out.push(['per', F.per ? lb(RPERS, F.per) : (F.from ? 'Desde ' + fmtD(toDay(F.from)) : '') + (F.from && F.to ? ' ' : '') + (F.to ? 'hasta ' + fmtD(toDay(F.to)) : '')]);
+  if (F.unit) out.push(['unit', 'Unidad: ' + F.unit]);
+  if (!L) {
+    if (F.type !== 'leaf') out.push(['type', lb(RTYPES, F.type)]);
+    if (F.status) out.push(['status', 'Estado: ' + lb(STATUS, F.status)]);
+    if (F.priority) out.push(['priority', 'Prioridad: ' + lb(PRIORITY, F.priority)]);
+    if (F.crit) out.push(['crit', F.crit === 'y' ? 'Solo críticas' : 'No críticas']);
+    if (F.cond) out.push(['cond', lb(RCONDS, F.cond)]);
+    if (+F.pmin > 0 || +F.pmax < 100) out.push(['pr', `Avance ${F.pmin}–${F.pmax}%`]);
+  }
+  return out;
+}
 function renderReports() {
   const F = P.report = Object.assign(repDefaults(), P.report || {}); if (ALL()) DB.allReport = F; if (F.status) F.status = stKey(F.status);
-  const L = F.kind === 'log', colsDef = L ? LCOLS : RCOLS, cols = (L ? F.lcols : F.cols).filter(k => colsDef.some(c => c[0] === k));
+  const L = F.kind === 'log', colsDef = L ? LCOLS : RCOLS, groupsDef = L ? LGROUPS : RGROUPS, ckey = L ? 'lcols' : 'cols';
+  const cols = F[ckey].filter(k => colsDef.some(c => c[0] === k));
+  if (F.per && repPeriod(F.per)) { const [a, b] = repPeriod(F.per); F.from = iso(a); F.to = iso(b); }   // los periodos rápidos se recalculan con la fecha de hoy
   let rows = repData(F);
   const sk = F.sort && cols.includes(F.sort) ? F.sort : (L ? 'date' : 'wbs');
   const wkey = s => String(s).split('.').map(n => n.padStart(4, '0')).join('.');
@@ -1511,64 +1564,105 @@ function renderReports() {
   const units = [...new Set(T().map(t => t.unit).filter(Boolean))].sort();
   const phases = T().filter(t => !t.parent);
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
-  const sel = (k, label, opts) => `<div class="fld"><label>${label}</label><select class="in" data-rf="${k}">${opts}</select></div>`;
-  const tot = k => rows.reduce((s, r) => s + (+r[k] || 0), 0);
+  const sel = (k, label, opts, cls = '') => `<div class="fld ${cls}"><label>${label}</label><select class="in" data-rf="${k}">${opts}</select></div>`;
   const sumKeys = L ? ['q'] : ['qp', 'qe', 'qpend', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia'];
   const groupKey = F.group, groups = {};
   if (groupKey) rows.forEach(r => { const g = r[groupKey] || '(sin dato)'; (groups[g] = groups[g] || []).push(r); });
   const tr = r => `<tr data-id="${r.id}">${cols.map(k => `<td class="${NUMC.has(k) ? 'num' : ''}">${esc(repFmt(k, r[k]))}</td>`).join('')}</tr>`;
-  const totRow = (rs, label) => `<tr class="tot"><td colspan="${Math.max(1, cols.findIndex(k => sumKeys.includes(k)))}">${label} · ${rs.length} ${L ? 'registros' : 'tareas'}</td>${cols.slice(Math.max(1, cols.findIndex(k => sumKeys.includes(k)))).map(k => `<td class="num">${sumKeys.includes(k) ? esc(repFmt(k, rs.reduce((s, r) => s + (+r[k] || 0), 0))) : ''}</td>`).join('')}</tr>`;
+  const fi = Math.max(1, cols.findIndex(k => sumKeys.includes(k)));
+  const totRow = (rs, label) => `<tr class="tot"><td colspan="${Math.min(fi, cols.length)}">${label} · ${rs.length} ${L ? 'registros' : 'tareas'}</td>${cols.slice(fi).map(k => `<td class="num">${sumKeys.includes(k) ? esc(repFmt(k, rs.reduce((s, r) => s + (+r[k] || 0), 0))) : ''}</td>`).join('')}</tr>`;
   let body = '';
-  if (groupKey) Object.keys(groups).sort((a, b) => { if (groupKey === 'phase') { const pi = n => phases.findIndex(p => p.name === n); return pi(a) - pi(b); } return a.localeCompare(b, 'es'); }).forEach(g => { body += `<tr class="grp"><td colspan="${cols.length}">${esc(g)}</td></tr>` + groups[g].map(tr).join('') + totRow(groups[g], 'Subtotal'); });
+  if (groupKey) Object.keys(groups).sort((a, b) => { if (groupKey === 'phase') { const pi = n => phases.findIndex(p => p.name === n); return pi(a) - pi(b); } return a.localeCompare(b, 'es'); }).forEach(g => { body += `<tr class="grp"><td colspan="${cols.length}">${esc(g)} <span>${groups[g].length}</span></td></tr>` + groups[g].map(tr).join('') + totRow(groups[g], 'Subtotal'); });
   else body = rows.map(tr).join('');
+  // indicadores del resultado filtrado
+  const tdy = todayDay(), kpi = (l, v, s = '', c = '') => `<div class="rk ${c}"><b>${v}</b><span>${l}</span>${s ? `<small>${s}</small>` : ''}</div>`;
+  let kpis;
+  if (L) { const us = [...new Set(rows.map(r => r.unit))], tq = rows.reduce((s, r) => s + r.q, 0);
+    kpis = kpi('Registros', rows.length) + kpi('Cantidad reportada', us.length === 1 ? fmtQ(tq) + ' ' + esc(us[0] || '') : us.length ? 'Varias unidades' : '—') + kpi('Tareas con registro', new Set(rows.map(r => r.id)).size)
+      + kpi('Último registro', rows.length ? fmtD(Math.max(...rows.map(r => r.date))) : '—'); }
+  else { const lv = rows.filter(r => !r.t.milestone), n = lv.length, avg = n ? Math.round(lv.reduce((s, r) => s + (+r.prog || 0), 0) / n) : 0;
+    const late = rows.filter(r => r.late === 'Sí').length, crit = rows.filter(r => r.crit === 'Sí').length, now = rows.filter(r => r.start <= tdy && r.end >= tdy && r.prog < 100).length, done = rows.filter(r => r.prog >= 100).length;
+    kpis = kpi('Tareas', rows.length) + kpi('Avance promedio', avg + '%', `<i class="rbar"><i style="width:${avg}%"></i></i>`) + kpi('Terminadas', done) + kpi('En ejecución hoy', now)
+      + kpi('Atrasadas', late, '', late ? 'bad' : '') + kpi('Críticas', crit, '', crit ? 'warn' : ''); }
+  const act = repActive(F, L), nAdv = act.filter(a => !['q', 'phase', 'per'].includes(a[0])).length;
+  const quick = L ? [] : [['cond', 'late', 'Atrasadas'], ['cond', 'now', 'En ejecución hoy'], ['crit', 'y', 'Ruta crítica'], ['cond', 'qty', 'Con cantidad'], ['cond', 'delay', 'Retraso vs. LB']];
+  const preset = RPRESETS.find(p => p[1].length === cols.length && p[1].every(k => cols.includes(k)));
+  const colGroups = groupsDef.map(([g, ks]) => { const n = ks.filter(k => cols.includes(k)).length;
+    return `<div class="rpcg"><label class="rpcg-h"><input type="checkbox" data-rcg="${esc(g)}" ${n === ks.length ? 'checked' : ''} ${n && n < ks.length ? 'data-ind="1"' : ''}> <b>${g}</b><span>${n}/${ks.length}</span></label>
+      ${ks.map(k => `<label class="chk"><input type="checkbox" data-rc="${k}" ${cols.includes(k) ? 'checked' : ''}> ${colsDef.find(c => c[0] === k)[1]}</label>`).join('')}</div>`; }).join('');
   $('#main').innerHTML = `<div class="page rep">
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Informes</h2>
+    <div class="rhead"><h2>Informes</h2>
       <div class="seg"><button data-kind="tasks" class="${L ? '' : 'on'}">Tareas del cronograma</button><button data-kind="log" class="${L ? 'on' : ''}">Registro de ejecución</button></div>
-      <span class="grow"></span><button class="btn" data-rx="reset">Limpiar filtros</button><button class="btn" data-rx="print">PDF / Imprimir</button><button class="btn primary" data-rx="csv">Excel (CSV)</button></div>
-    <div class="rf">
-      ${sel('phase', ALL() ? 'Proyecto' : 'Fase', opt('', 'Todas') + phases.map(p => opt(p.id, R[p.id].wbs + ' ' + p.name, F.phase)).join(''))}
-      <div class="fld"><label>Desde</label><input class="in" type="date" data-rf="from" value="${esc(F.from)}"></div>
-      <div class="fld"><label>Hasta</label><input class="in" type="date" data-rf="to" value="${esc(F.to)}"></div>
-      ${L ? '' : sel('type', 'Tipo', [['leaf', 'Tareas e hitos'], ['task', 'Solo tareas'], ['ms', 'Solo hitos'], ['sum', 'Solo fases'], ['all', 'Todo']].map(([v, l]) => opt(v, l, F.type)).join(''))}
-      ${L ? '' : sel('status', 'Estado', opt('', 'Todos') + STATUS.map(([v, l]) => opt(v, l, F.status)).join(''))}
-      ${L ? '' : sel('priority', 'Prioridad', opt('', 'Todas') + PRIORITY.map(([v, l]) => opt(v, l, F.priority)).join(''))}
-      ${sel('unit', 'Unidad', opt('', 'Todas') + units.map(u => opt(u, u, F.unit)).join(''))}
-      ${L ? '' : sel('crit', 'Ruta crítica', [['', 'Todas'], ['y', 'Solo críticas'], ['n', 'No críticas']].map(([v, l]) => opt(v, l, F.crit)).join(''))}
-      ${L ? '' : sel('cond', 'Condición', [['', 'Cualquiera'], ['late', 'Atrasadas'], ['now', 'En ejecución hoy'], ['qty', 'Con cantidad programada'], ['exec', 'Con cantidad ejecutada'], ['noexec', 'Programadas sin ejecución'], ['delay', 'Retrasadas vs. línea base']].map(([v, l]) => opt(v, l, F.cond)).join(''))}
-      ${L ? '' : `<div class="fld"><label>Avance entre (%)</label><div style="display:flex;gap:4px"><input class="in" type="number" min="0" max="100" data-rf="pmin" value="${F.pmin}"><input class="in" type="number" min="0" max="100" data-rf="pmax" value="${F.pmax}"></div></div>`}
-      ${sel('group', 'Agrupar por', [['', 'Sin agrupar'], ['phase', 'Fase'], ...(L ? [['name', 'Tarea'], ['unit', 'Unidad']] : [['status', 'Estado'], ['unit', 'Unidad'], ['priority', 'Prioridad'], ['crit', 'Ruta crítica']])].map(([v, l]) => opt(v, l, F.group)).join(''))}
-      <div class="fld"><label>Buscar</label><input class="in" data-rf="q" value="${esc(F.q)}" placeholder="Texto…"></div>
+      <span class="grow"></span><button class="btn" data-rx="print">PDF / Imprimir</button><button class="btn primary" data-rx="csv">Excel (CSV)</button></div>
+    <div class="rbox">
+      <div class="rrow">
+        <div class="fld rq"><label>Buscar</label><input class="in" data-rf="q" value="${esc(F.q)}" placeholder="${L ? 'Nombre de la tarea…' : 'Nombre, notas o EDT…'}"></div>
+        ${sel('phase', ALL() ? 'Proyecto' : 'Fase', opt('', 'Todas') + phases.map(p => opt(p.id, R[p.id].wbs + ' ' + p.name, F.phase)).join(''))}
+        ${sel('group', 'Agrupar por', [['', 'Sin agrupar'], ['phase', 'Fase'], ...(L ? [['name', 'Tarea'], ['unit', 'Unidad']] : [['status', 'Estado'], ['unit', 'Unidad'], ['priority', 'Prioridad'], ['crit', 'Ruta crítica']])].map(([v, l]) => opt(v, l, F.group)).join(''))}
+      </div>
+      <div class="rrow">
+        <div class="fld rper"><label>Período</label><div class="seg">${RPERS.map(([v, l]) => `<button data-rper="${v}" class="${(F.per || '') === v && (v || !(F.from || F.to)) ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        <div class="fld rdt"><label>Desde</label><input class="in" type="date" data-rf="from" value="${esc(F.from)}"></div>
+        <div class="fld rdt"><label>Hasta</label><input class="in" type="date" data-rf="to" value="${esc(F.to)}"></div>
+        ${L ? sel('unit', 'Unidad', opt('', 'Todas') + units.map(u => opt(u, u, F.unit)).join('')) : ''}
+      </div>
+      ${L ? '' : `<div class="rrow rquick"><span class="rlbl">Filtros rápidos</span>${quick.map(([k, v, l]) => `<button class="rpill ${F[k] === v ? 'on' : ''}" data-rq="${k}:${v}">${l}</button>`).join('')}
+        <span class="grow"></span><button class="btn sm ${UI.repAdv ? 'on' : ''}" data-rx="adv">${UI.repAdv ? '▾' : '▸'} Más filtros${nAdv ? ` <span class="rpcnt">${nAdv}</span>` : ''}</button></div>`}
+      <div class="radv" ${L || !UI.repAdv ? 'hidden' : ''}>
+        ${sel('type', 'Tipo', RTYPES.map(([v, l]) => opt(v, l, F.type)).join(''))}
+        ${sel('status', 'Estado', opt('', 'Todos') + STATUS.map(([v, l]) => opt(v, l, F.status)).join(''))}
+        ${sel('priority', 'Prioridad', opt('', 'Todas') + PRIORITY.map(([v, l]) => opt(v, l, F.priority)).join(''))}
+        ${sel('unit', 'Unidad', opt('', 'Todas') + units.map(u => opt(u, u, F.unit)).join(''))}
+        ${sel('crit', 'Ruta crítica', [['', 'Todas'], ['y', 'Solo críticas'], ['n', 'No críticas']].map(([v, l]) => opt(v, l, F.crit)).join(''))}
+        ${sel('cond', 'Condición', RCONDS.map(([v, l]) => opt(v, l, F.cond)).join(''))}
+        <div class="fld"><label>Avance entre (%)</label><div style="display:flex;gap:4px"><input class="in" type="number" min="0" max="100" data-rf="pmin" value="${F.pmin}"><input class="in" type="number" min="0" max="100" data-rf="pmax" value="${F.pmax}"></div></div>
+      </div>
+      ${act.length ? `<div class="rrow rfchips"><span class="rlbl">Filtros activos</span>${act.map(([k, l]) => `<span class="rfchip">${esc(l)}<button data-rclr="${k}" title="Quitar filtro">×</button></span>`).join('')}<button class="lnk" data-rx="reset">Limpiar todo</button></div>` : ''}
     </div>
-    <details class="rcols"><summary>Columnas del informe (${cols.length})</summary><div>${colsDef.map(([k, l]) => `<label class="chk"><input type="checkbox" data-rc="${k}" ${cols.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></details>
+    <div class="rkpis">${kpis}</div>
+    <div class="rbar2">
+      ${L ? '' : `<span class="rlbl">Vista</span><div class="seg rpre">${RPRESETS.map(([n]) => `<button data-rpre="${esc(n)}" class="${preset && preset[0] === n ? 'on' : ''}">${n}</button>`).join('')}</div>`}
+      <span class="grow"></span>
+      <button class="btn ${UI.repCols ? 'on' : ''}" data-rx="cols">☰ Columnas <span class="rpcnt">${cols.length}/${colsDef.length}</span></button>
+    </div>
+    <div class="rcols" ${UI.repCols ? '' : 'hidden'}>
+      <div class="rcols-h"><b>Columnas del informe</b><span>Marque una sección completa o columnas sueltas. El orden sigue el de las secciones.</span><span class="grow"></span>
+        <button class="lnk" data-rca="all">Todas</button><button class="lnk" data-rca="def">Predeterminadas</button><button class="lnk" data-rca="none">Mínimas</button><button class="btn sm" data-rx="cols">Listo</button></div>
+      <div class="rpcg-grid">${colGroups}</div>
+    </div>
     <div class="wl-wrap" id="repTable"><table class="tbl rtab"><thead><tr>${cols.map(k => `<th data-sort="${k}" class="${NUMC.has(k) ? 'num' : ''}">${colsDef.find(c => c[0] === k)[1]}${sk === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
-      <tbody>${body || `<tr><td colspan="${cols.length}" class="empty">Ningún resultado con estos filtros</td></tr>`}</tbody>
+      <tbody>${body || `<tr><td colspan="${cols.length}" class="empty">Ningún resultado con estos filtros${act.length ? ' · <button class="lnk" data-rx="reset">Limpiar filtros</button>' : ''}</td></tr>`}</tbody>
       ${rows.length ? `<tfoot>${totRow(rows, 'Total')}</tfoot>` : ''}</table></div>
-    <p style="color:var(--muted);font-size:12px">${rows.length} ${L ? 'registros' : 'tareas'} · Clic en un encabezado para ordenar · Clic en una fila para abrir la tarea · Los filtros se guardan con el proyecto.</p></div>`;
+    <p class="rfoot">${rows.length} ${L ? 'registros' : 'tareas'} · Clic en un encabezado para ordenar · Clic en una fila para abrir la tarea · Los filtros se guardan con el proyecto.</p></div>`;
   const m = $('#main');
+  $$('[data-ind]', m).forEach(x => x.indeterminate = true);
   const setF = (k, v) => { F[k] = v; save(); renderReports(); };
+  const allKeys = groupsDef.flatMap(g => g[1]), setCols = cs => { F[ckey] = allKeys.filter(x => cs.includes(x)); if (!F[ckey].length) F[ckey] = ['name']; save(); renderReports(); };
   m.onchange = e => { const el = e.target;
-    if (el.dataset.rf) setF(el.dataset.rf, el.value);
-    else if (el.dataset.rc) { const key = L ? 'lcols' : 'cols', k = el.dataset.rc; let cs = F[key].slice(); if (el.checked) cs = colsDef.map(c => c[0]).filter(x => cs.includes(x) || x === k); else cs = cs.filter(x => x !== k); F[key] = cs; save(); renderReports(); $('details.rcols').open = true; } };
+    if (el.dataset.rf) { if (el.dataset.rf === 'from' || el.dataset.rf === 'to') F.per = ''; setF(el.dataset.rf, el.value); }
+    else if (el.dataset.rc) { const k = el.dataset.rc; setCols(el.checked ? [...cols, k] : cols.filter(x => x !== k)); }
+    else if (el.dataset.rcg) { const ks = groupsDef.find(g => g[0] === el.dataset.rcg)[1]; setCols(el.checked ? [...cols, ...ks] : cols.filter(x => !ks.includes(x))); } };
   m.oninput = e => { if (e.target.dataset.rf === 'q') { clearTimeout(m._qt); m._qt = setTimeout(() => { setF('q', e.target.value); const n = $('[data-rf="q"]'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); } };
   m.onclick = e => {
     const k = e.target.closest('[data-kind]'); if (k) return setF('kind', k.dataset.kind);
     const s = e.target.closest('[data-sort]'); if (s) { if (F.sort === s.dataset.sort) F.dir = -F.dir; else { F.sort = s.dataset.sort; F.dir = 1; } save(); return renderReports(); }
+    const pr = e.target.closest('[data-rper]'); if (pr) { const v = pr.dataset.rper; F.per = v; if (!v) { F.from = ''; F.to = ''; } save(); return renderReports(); }
+    const q = e.target.closest('[data-rq]'); if (q) { const [kk, v] = q.dataset.rq.split(':'); return setF(kk, F[kk] === v ? '' : v); }
+    const c = e.target.closest('[data-rclr]'); if (c) { const kk = c.dataset.rclr, d = repDefaults();
+      if (kk === 'per') { F.per = ''; F.from = ''; F.to = ''; } else if (kk === 'pr') { F.pmin = 0; F.pmax = 100; } else F[kk] = d[kk]; save(); return renderReports(); }
+    const p = e.target.closest('[data-rpre]'); if (p) return setCols(RPRESETS.find(x => x[0] === p.dataset.rpre)[1]);
+    const ca = e.target.closest('[data-rca]'); if (ca) { const a = ca.dataset.rca; return setCols(a === 'all' ? allKeys : a === 'def' ? (L ? LCOLS.map(x => x[0]) : repDefaults().cols) : (L ? ['date', 'name', 'q'] : ['wbs', 'name'])); }
     const x = e.target.closest('[data-rx]');
     if (x) { const a = x.dataset.rx;
-      if (a === 'reset') { P.report = Object.assign(repDefaults(), { kind: F.kind, cols: F.cols, lcols: F.lcols }); save(); return renderReports(); }
+      if (a === 'reset') { P.report = Object.assign(repDefaults(), { kind: F.kind, cols: F.cols, lcols: F.lcols, group: F.group, sort: F.sort, dir: F.dir }); save(); return renderReports(); }
+      if (a === 'adv') { UI.repAdv = !UI.repAdv; save(); return renderReports(); }
+      if (a === 'cols') { UI.repCols = !UI.repCols; return renderReports(); }
       if (a === 'csv') return repCSV(rows, cols, colsDef, L);
       if (a === 'print') return repPrint(F, L); }
     const r = e.target.closest('tr[data-id]'); if (r) openDrawer(r.dataset.id);
   };
 }
-function repSummary(F, L) {
-  const parts = [], ph = F.phase && byId(F.phase);
-  if (ph) parts.push('Fase: ' + ph.name); if (F.from) parts.push('Desde ' + fmtD(toDay(F.from))); if (F.to) parts.push('Hasta ' + fmtD(toDay(F.to)));
-  if (!L && F.status) parts.push('Estado: ' + STATUS.find(s => s[0] === F.status)[1]); if (F.unit) parts.push('Unidad: ' + F.unit);
-  if (!L && F.crit) parts.push(F.crit === 'y' ? 'Solo críticas' : 'No críticas'); if (!L && F.cond) parts.push('Condición: ' + $(`[data-rf="cond"] option[value="${F.cond}"]`).textContent);
-  if (F.q) parts.push('Texto: ' + F.q);
-  return parts.join(' · ') || 'Sin filtros';
-}
+function repSummary(F, L) { return repActive(F, L).map(a => a[1]).join(' · ') || 'Sin filtros'; }
 function repCSV(rows, cols, colsDef, L) {
   const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const val = (k, v) => v == null ? '' : ['start', 'end', 'bls', 'ble', 'date'].includes(k) ? fmtD(v) : typeof v === 'number' ? String(v).replace('.', ',') : v;
