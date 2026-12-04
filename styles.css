@@ -322,7 +322,7 @@ table.wl{border-collapse:collapse;font-size:11.5px}
 .rhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.rhead h2{margin:4px 0}
 .rbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0 10px;display:flex;flex-direction:column;gap:10px}
 .rrow{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px}.rrow .fld{margin:0;min-width:150px}
-.rrow .rq{flex:1 1 260px}.rrow .rper{min-width:0}.rrow .rdt{min-width:135px;width:140px}.rper .seg button{padding:6px 9px;font-size:12.5px}
+.rrow .rq{flex:1 1 260px}.rrow .rproj{min-width:220px;max-width:320px}.rproj select{font-weight:600}.rrow .rper{min-width:0}.rrow .rdt{min-width:135px;width:140px}.rper .seg button{padding:6px 9px;font-size:12.5px}
 .rlbl{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-right:2px}
 .rquick,.rfchips{align-items:center;padding-top:10px;border-top:1px dashed var(--line)}
 .rpill{border:1px solid var(--line);background:var(--soft,var(--panel));color:var(--text2);border-radius:999px;padding:4px 11px;font-size:12.5px;cursor:pointer}
@@ -347,6 +347,7 @@ table.wl{border-collapse:collapse;font-size:11.5px}
 .rtab tr.grp td span{font-weight:600;font-size:11px;background:var(--accent-soft);border-radius:999px;padding:0 7px;margin-left:4px}
 .rfoot{color:var(--muted);font-size:12px}
 .rtab{width:100%;border:0}.rtab th{cursor:pointer;white-space:nowrap;position:sticky;top:0;z-index:1}.rtab th:hover{color:var(--accent-2)}
+.rtab td{white-space:nowrap}
 .rtab td.num,.rtab th.num{text-align:right;font-variant-numeric:tabular-nums}
 .rtab tbody tr[data-id]{cursor:pointer}.rtab tbody tr[data-id]:hover{background:var(--hover)}
 .rtab tr.grp td{background:var(--accent-soft);font-weight:700;color:var(--accent-2)}
