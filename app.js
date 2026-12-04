@@ -221,7 +221,7 @@ function load() {
 let saveT;
 function save() {
   GVER++; if (DB.projects) catMigrate();
-  DB.ui = { q: 1, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  DB.ui = { q: 1, bd: UI.bd, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
@@ -888,27 +888,171 @@ function saveBaseline() {
   UI.showBase = true; save(); render(); toast('Línea base guardada');
 }
 
-/* ---------- tablero ---------- */
+/* ---------- tablero (estilo Trello / ClickUp) ---------- */
+const BGROUPS = [['ini', 'Inicio', ['E0', 'E1', 'E2']], ['eje', 'Ejecución', ['E3', 'E4', 'E5']], ['rev', 'Revisión y entregas', ['E7', 'E8', 'E9', 'E10', 'E11', 'E12']],
+  ['cie', 'Cierre', ['E13', 'E14', 'E15']], ['del', 'Eliminadas', ['E6']]];
+const BLANES = [['none', 'Sin carriles'], ['phase', 'Fase'], ['res', 'Recurso'], ['prio', 'Prioridad']];
+const BQF = [['late', 'Atrasadas'], ['crit', 'Críticas'], ['hi', 'Prioridad alta'], ['week', 'Esta semana'], ['open', 'Sin terminar'], ['mine', 'Con recursos']];
+function bdCfg() { const b = UI.bd = UI.bd || {}; b.lane = b.lane || 'none'; b.dens = b.dens || 'cmf'; b.qf = b.qf || []; b.gc = b.gc || { del: true }; b.cc = b.cc || {}; b.lc = b.lc || {}; b.views = b.views || []; b.rf = b.rf || ''; b.pf = b.pf || ''; return b; }
+const bdView = b => ({ lane: b.lane, dens: b.dens, qf: [...b.qf], gc: { ...b.gc }, cc: { ...b.cc }, rf: b.rf, pf: b.pf, filter: UI.filter });
+const mnyK = v => { const a = Math.abs(v), s = (P.currency || '$') + ' '; return s + (a >= 1e9 ? (v / 1e9).toFixed(1) + ' mil M' : a >= 1e6 ? (v / 1e6).toFixed(1) + ' M' : a >= 1e3 ? Math.round(v / 1e3) + ' k' : Math.round(v)); };
+const topOf = t => { let x = t; while (x.parent && byId(x.parent)) x = byId(x.parent); return x; };
+function setStatus(t, st) { // cambia el estado y ajusta el avance de forma coherente
+  const n = stN(st); if (stDone(st)) { if (t.progress < 100) setProgress(t, 100); } else if (n <= 2) setProgress(t, 0); else if (n === 3 && t.progress >= 100) setProgress(t, 90); t.status = st;
+}
+function bdRecs(t) { const rc = t.rec || {}; return [...(rc.pe || []).map(x => ['pe', x]), ...(rc.eq || []).map(x => ['eq', x])]; }
+function bdTasks() {
+  const b = bdCfg(), f = UI.filter.trim().toLowerCase(), tdy = todayDay(), ws = tdy - (dow(tdy) + 6) % 7, we = ws + 6;
+  return T().filter(t => {
+    const r = R[t.id]; if (r.kids.length) return false;
+    if (f && !(t.name.toLowerCase().includes(f) || String(r.wbs).includes(f))) return false;
+    const s = startDay(r), e = endDay(r);
+    for (const q of b.qf) {
+      if (q === 'late' && !(t.progress < 100 && e < tdy)) return false;
+      if (q === 'crit' && !r.crit) return false;
+      if (q === 'hi' && !['high', 'urgent'].includes(t.priority)) return false;
+      if (q === 'week' && !(s <= we && e >= ws)) return false;
+      if (q === 'open' && t.progress >= 100) return false;
+      if (q === 'mine' && !bdRecs(t).length) return false;
+    }
+    if (b.rf && !bdRecs(t).some(([k, x]) => k + ':' + x.c === b.rf)) return false;
+    if (b.pf && topOf(t).id !== b.pf) return false;
+    return true;
+  });
+}
+function bdLanes(ts) { // [[clave, título, color, tareas]]
+  const b = bdCfg();
+  if (b.lane === 'phase') { const m = new Map(); ts.forEach(t => { const p = topOf(t); if (!m.has(p.id)) m.set(p.id, [p.id, (p === t ? '' : R[p.id].wbs + ' ') + p.name, p.color || 'var(--accent)', []]); m.get(p.id)[3].push(t); });
+    const ix = new Map(T().map((t, i) => [t.id, i])); return [...m.values()].sort((x, y) => ix.get(x[0]) - ix.get(y[0])); }
+  if (b.lane === 'prio') return [...PRIORITY].reverse().map(([k, l, c]) => [k, 'Prioridad ' + l.toLowerCase(), c, ts.filter(t => (t.priority || 'normal') === k)]).filter(l => l[3].length);
+  if (b.lane === 'res') { const m = new Map(), none = []; ts.forEach(t => { const rs = bdRecs(t); if (!rs.length) none.push(t); rs.forEach(([k, x]) => { const key = k + ':' + x.c; if (!m.has(key)) m.set(key, [key, `${x.c} · ${catName(k, x.c, x.n) || ''}`, k === 'pe' ? '#0ea5e9' : '#f97316', []]); m.get(key)[3].push(t); }); });
+    const out = [...m.values()].sort((x, y) => x[0].localeCompare(y[0])); if (none.length) out.push(['__none', 'Sin recursos asignados', '#94a3b8', none]); return out; }
+  return [['__all', '', '', ts]];
+}
+function bdAvatars(t, max) {
+  const rs = bdRecs(t); if (!rs.length) return '';
+  const av = ([k, x]) => { const n = catName(k, x.c, x.n) || x.c, ini = k === 'pe' ? initials(n) : x.c[0] + (parseInt(x.c.replace(/\D/g, ''), 10) || ''); return `<i class="av ${k}" title="${esc((k === 'pe' ? 'Personal · ' : 'Equipo · ') + x.c + ' · ' + n + ' · ' + rcShL(x.s)[1])}">${esc(ini)}</i>`; };
+  return `<span class="avs">${rs.slice(0, max).map(av).join('')}${rs.length > max ? `<i class="av more" title="${rs.slice(max).map(([k, x]) => x.c).join(', ')}">+${rs.length - max}</i>` : ''}</span>`;
+}
+function bdCard(t) {
+  const b = bdCfg(), r = R[t.id], pr = PRIORITY.find(p => p[0] === t.priority) || PRIORITY[1], par = t.parent && byId(t.parent), tdy = todayDay(), s = startDay(r), e = endDay(r);
+  const late = t.progress < 100 && e < tdy, done = t.progress >= 100, cmp = b.dens === 'cmp';
+  const sh = new Set(bdRecs(t).map(([, x]) => x.s || 'D')), shf = (sh.has('D') || sh.has('DN') ? '<span class="sh d" title="Turno Día 06:00–18:00">☀</span>' : '') + (sh.has('N') || sh.has('DN') ? '<span class="sh n" title="Turno Noche 18:00–06:00">☾</span>' : '');
+  const due = done ? '<span class="due ok">✓ Completa</span>' : late ? `<span class="due late">Atrasada ${wi(tdy) - wi(e)} d</span>` : s > tdy ? `<span class="due">Inicia en ${wi(s) - wi(tdy)} d</span>` : `<span class="due">Quedan ${Math.max(0, wi(e) - wi(tdy))} d</span>`;
+  const ct = costTot(t.id), cost = ct.bac > 0 ? `<span class="cst ${ct.ac > 0 ? (ct.res >= 0 ? 'pos' : 'neg') : ''}" title="Presupuesto (BAC) ${money(ct.bac)} · Costo real ${money(ct.ac)} · Facturado ${money(ct.fac)} · Resultado ${money(ct.res)}">${mnyK(ct.bac)}</span>` : '';
+  const prT = `<span class="pri" style="--p:${pr[2]}" title="Prioridad ${pr[1]}">${pr[1]}</span>`;
+  const crit = UI.showCrit && r.crit && !done ? '<span class="crt" title="Ruta crítica (sin holgura)">Crítica</span>' : '';
+  return `<div class="bcard${cmp ? ' cmp' : ''}${late ? ' late' : ''}${done ? ' done' : ''}" draggable="${!ALL()}" data-id="${t.id}" style="--c:${t.color || (t.milestone ? '#7c3aed' : stColor(t.status))}">
+    ${cmp ? '' : `<div class="bc-top"><code>${esc(r.wbs)}</code>${par ? `<span class="bc-par" title="${esc(par.name)}">${esc(par.name)}</span>` : '<span class="grow"></span>'}<button class="bc-mn" data-bmenu="${t.id}" title="Acciones">⋯</button></div>`}
+    <div class="bc-t">${cmp ? `<code>${esc(r.wbs)}</code> ` : ''}${t.milestone ? '◆ ' : ''}${esc(t.name)}</div>
+    ${cmp ? `<div class="bc-m"><span class="dt${late ? ' late' : ''}">${fmtD(e)}</span>${prT}${crit}<span class="grow"></span>${bdAvatars(t, 3)}<span class="pc">${t.progress}%</span></div><div class="pbar thin"><i style="width:${t.progress}%"></i></div>`
+      : `<div class="bc-m"><span class="dt${late ? ' late' : ''}" title="Inicio – fin">📅 ${fmtD(s)} – ${fmtD(e)}</span>${prT}${crit}${cost}</div>
+    <div class="bc-p"><div class="pbar"><i style="width:${t.progress}%"></i></div><span class="pc">${t.progress}%</span></div>
+    <div class="bc-f">${due}${shf}<span class="grow"></span>${bdAvatars(t, 4)}</div>`}
+  </div>`;
+}
+const stColor = k => (STATUS.find(s => s[0] === stKey(k)) || STATUS[2])[2];
+function bdColOpen(b, k, n) { return b.cc[k] != null ? !b.cc[k] : n > 0; } // por defecto las columnas vacías quedan como franja
 function renderBoard() {
-  const f = UI.filter.trim().toLowerCase();
-  const leaves = T().filter(t => !R[t.id].kids.length && (!f || t.name.toLowerCase().includes(f)));
-  $('#main').innerHTML = `<div class="board">${STATUS.map(([k, l, c]) => { const ts = leaves.filter(t => stKey(t.status) === k);
-    return `<div class="col" data-st="${k}"><div class="col-h"><span class="chip" style="width:10px;height:10px;background:${c}"></span>${l}<span class="n">${ts.length}</span></div>
-    <div class="col-b">${ts.map(t => { const r = R[t.id], pr = PRIORITY.find(p => p[0] === t.priority) || PRIORITY[1], par = t.parent && byId(t.parent);
-      const late = t.progress < 100 && endDay(r) < todayDay();
-      return `<div class="card" draggable="true" data-id="${t.id}" style="--c:${t.color || (t.milestone ? '#7c3aed' : '#14b8a6')}">
-        ${par ? `<div class="cm" style="margin-bottom:3px">${esc(par.name)}</div>` : ''}<div class="ct">${t.milestone ? '◆ ' : ''}${esc(t.name)}</div>
-        <div class="cm"><span style="${late ? 'color:var(--crit);font-weight:600' : ''}">${fmtD(startDay(r))} – ${fmtD(endDay(r))}</span><span class="tag" style="background:${pr[2]}22;color:${pr[2]}">${pr[1]}</span>${UI.showCrit && r.crit ? '<span class="tag" style="background:#ffe4e6;color:#be123c">Crítica</span>' : ''}</div>
-        <div class="pbar"><i style="width:${t.progress}%"></i></div>
-        <div class="cm"><span>${t.progress}%</span></div></div>`; }).join('')}</div></div>`; }).join('')}</div>`;
+  const b = bdCfg(), ts = bdTasks(), lanes = bdLanes(ts), cmp = b.dens === 'cmp', byS = k => ts.filter(t => stKey(t.status) === k);
+  const used = new Map(); T().forEach(t => bdRecs(t).forEach(([k, x]) => used.set(k + ':' + x.c, `${x.c} · ${catName(k, x.c, x.n) || ''}`)));
+  const phases = T().filter(t => !t.parent && R[t.id].kids.length);
+  const lab = k => { const s = STATUS.find(x => x[0] === k); return [s[1].replace(/^E\d+ · /, ''), s[2]]; };
+  // columnas visibles (por grupo)
+  const cols = []; BGROUPS.forEach(([g, gl, ks]) => { if (b.gc[g]) cols.push({ g, gl, ks, n: ks.reduce((s, k) => s + byS(k).length, 0), gcol: true }); else ks.forEach(k => { const n = byS(k).length; cols.push({ g, k, n, open: bdColOpen(b, k, n) }); }); });
+  const W = cmp ? 232 : 272, cw = c => c.gcol ? 112 : !c.open ? 42 : W;
+  const tpl = cols.map(c => cw(c) + 'px').join(' ');
+  const head = () => {
+    let gh = '', ch = '';
+    BGROUPS.forEach(([g, gl, ks]) => { const span = b.gc[g] ? 1 : ks.length, n = ks.reduce((s, k) => s + byS(k).length, 0);
+      gh += `<div class="bg-h${b.gc[g] ? ' shut' : ''}" style="grid-column:span ${span}" data-bgrp="${g}" title="${b.gc[g] ? 'Desplegar' : 'Plegar'} grupo">${b.gc[g] ? `<span class="tw">▸</span><span class="gl">${gl}</span><span class="n">${n}</span>` : `<span class="tw">▾</span>${gl}<span class="n">${n}</span>`}</div>`; });
+    cols.forEach(c => {
+      if (c.gcol) { ch += `<div class="bcol-h shut grp" data-bgrp="${c.g}" title="Desplegar grupo"><span class="sk">${c.ks.join(' · ')}</span></div>`; return; }
+      const [l, col] = lab(c.k), cs = byS(c.k), pa = cs.length ? Math.round(cs.reduce((s, t) => s + t.progress, 0) / cs.length) : 0, bac = cs.reduce((s, t) => s + costTot(t.id).bac, 0);
+      ch += c.open ? `<div class="bcol-h" style="--s:${col}" data-st="${c.k}"><div class="bh1"><i class="dot"></i><b title="${esc(c.k + ' · ' + l)}"><small>${c.k}</small> ${esc(l)}</b><span class="n">${c.n}</span><button class="bh-x" data-bcol="${c.k}" title="Contraer columna">‹</button></div>
+        <div class="bh2">${cs.length ? `<span title="Avance medio">${pa}% avance</span>${bac ? `<span title="Presupuesto (BAC) de la columna">${mnyK(bac)}</span>` : ''}` : '<span>Sin tareas</span>'}</div></div>`
+        : `<div class="bcol-h shut" style="--s:${col}" data-st="${c.k}" data-bcol="${c.k}" title="${esc(c.k + ' · ' + l)}${c.n ? ' · ' + c.n + ' tareas' : ''} · clic para expandir"><span class="sk"><i class="dot"></i><b>${c.k}</b>${c.n ? `<span class="n">${c.n}</span>` : ''}</span></div>`;
+    });
+    return `<div class="bd-row bd-gh" style="grid-template-columns:${tpl}">${gh}</div><div class="bd-row bd-ch" style="grid-template-columns:${tpl}">${ch}</div>`;
+  };
+  const body = lanes.map(([lk, ll, lc, lt]) => {
+    const shut = b.lane !== 'none' && b.lc[b.lane + '|' + lk];
+    const lh = b.lane === 'none' ? '' : `<div class="lane-h" style="--l:${lc}" data-blane="${esc(lk)}"><span class="tw">${shut ? '▸' : '▾'}</span><i class="dot"></i><b>${esc(ll)}</b><span class="n">${lt.length} tarea${lt.length === 1 ? '' : 's'}</span><span class="pc">${lt.length ? Math.round(lt.reduce((s, t) => s + t.progress, 0) / lt.length) : 0}%</span></div>`;
+    if (shut) return lh;
+    return lh + `<div class="bd-row lane" data-lane="${esc(lk)}" style="grid-template-columns:${tpl}">${cols.map(c => {
+      if (c.gcol) return `<div class="bcell shut"></div>`;
+      const cs = lt.filter(t => stKey(t.status) === c.k);
+      if (!c.open) return `<div class="bcell shut" data-st="${c.k}">${cs.length ? `<span class="nb">${cs.length}</span>` : ''}</div>`;
+      return `<div class="bcell" data-st="${c.k}">${cs.map(bdCard).join('')}${cs.length ? '' : '<div class="bempty">Arrastre aquí</div>'}</div>`;
+    }).join('')}</div>`;
+  }).join('');
+  const seg = (attr, opts, cur) => `<div class="seg">${opts.map(([k, l]) => `<button ${attr}="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const nf = b.qf.length + (b.rf ? 1 : 0) + (b.pf ? 1 : 0) + (UI.filter ? 1 : 0);
+  $('#main').innerHTML = `<div class="bwrap${cmp ? ' cmp' : ''}">
+    <div class="bdbar">
+      <div class="qf">${BQF.map(([k, l]) => `<button class="qchip${b.qf.includes(k) ? ' on' : ''}" data-bqf="${k}">${l}</button>`).join('')}
+        <select class="in sm" data-bsel="rf" title="Filtrar por recurso"><option value="">Recurso: todos</option>${[...used].sort().map(([k, l]) => `<option value="${esc(k)}" ${b.rf === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <select class="in sm" data-bsel="pf" title="Filtrar por fase de la EDT"><option value="">Fase: todas</option>${phases.map(p => `<option value="${p.id}" ${b.pf === p.id ? 'selected' : ''}>${esc(R[p.id].wbs + ' ' + p.name)}</option>`).join('')}</select>
+        ${nf ? `<button class="link" data-bclr="1">Limpiar filtros (${nf})</button>` : ''}</div>
+      <span class="grow"></span>
+      <span class="bgrp"><span class="blab">Carriles</span>${seg('data-blanes', BLANES, b.lane)}</span>
+      ${seg('data-bdens', [['cmf', 'Cómodo'], ['cmp', 'Compacto']], b.dens)}
+      <button class="btn" data-bviews="1" title="Vistas guardadas">★ Vistas ▾</button>
+    </div>
+    <div class="bd"><div class="bd-in">${head()}${ts.length ? body : `<div class="bnone">No hay tareas que cumplan los filtros.${nf ? ' <button class="link" data-bclr="1">Limpiar filtros</button>' : ''}</div>`}</div></div>
+  </div>`;
   const m = $('#main');
-  m.ondragstart = e => { const c = e.target.closest('.card'); if (c) e.dataTransfer.setData('text/plain', c.dataset.id); };
-  m.ondragover = e => { const col = e.target.closest('.col'); if (col) { e.preventDefault(); $$('.col.over').forEach(x => x !== col && x.classList.remove('over')); col.classList.add('over'); } };
-  m.ondragleave = e => { if (!e.relatedTarget || !e.relatedTarget.closest('.col')) $$('.col.over').forEach(x => x.classList.remove('over')); };
-  m.ondrop = e => { const col = e.target.closest('.col'); $$('.col.over').forEach(x => x.classList.remove('over')); if (!col) return; e.preventDefault();
-    const id = e.dataTransfer.getData('text/plain'), t = byId(id); if (!t || t.status === col.dataset.st) return;
-    mutate(() => { const st = col.dataset.st, n = stN(st); if (stDone(st)) { if (t.progress < 100) setProgress(t, 100); } else if (n <= 2) setProgress(t, 0); else if (n === 3 && t.progress >= 100) setProgress(t, 90); t.status = st; }); };
-  m.onclick = e => { const c = e.target.closest('.card'); if (c) openDrawer(c.dataset.id); };
+  let dragId = null;
+  m.ondragstart = e => { const c = e.target.closest('.bcard'); if (!c) return; dragId = c.dataset.id; e.dataTransfer.setData('text/plain', dragId); e.dataTransfer.effectAllowed = 'move'; requestAnimationFrame(() => c.classList.add('dragging')); m.classList.add('is-drag'); };
+  m.ondragend = () => { dragId = null; m.classList.remove('is-drag'); $$('.dragging,.over', m).forEach(x => x.classList.remove('dragging', 'over')); };
+  m.ondragover = e => { const c = e.target.closest('.bcell[data-st],.bcol-h[data-st]'); if (!c || !dragId) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    const st = c.dataset.st; $$('.over', m).forEach(x => x.dataset.st !== st && x.classList.remove('over')); $$(`[data-st="${st}"]`, m).forEach(x => x.classList.add('over')); };
+  m.ondrop = e => { const c = e.target.closest('.bcell[data-st],.bcol-h[data-st]'); $$('.over', m).forEach(x => x.classList.remove('over')); if (!c) return; e.preventDefault();
+    const t = byId(e.dataTransfer.getData('text/plain')); if (!t) return; const st = c.dataset.st, lane = c.closest('.lane'), lk = lane && lane.dataset.lane;
+    const newPr = b.lane === 'prio' && lk && PRIORITY.some(p => p[0] === lk) && lk !== t.priority ? lk : null;
+    if (stKey(t.status) === st && !newPr) return;
+    mutate(() => { if (stKey(t.status) !== st) setStatus(t, st); if (newPr) t.priority = newPr; });
+    if (!ALL()) toast(`${t.name} → ${st}${newPr ? ' · prioridad ' + PRIORITY.find(p => p[0] === newPr)[1] : ''}`); };
+  m.oncontextmenu = e => { const c = e.target.closest('.bcard'); if (!c) return; e.preventDefault(); bdMenu(c.dataset.id, e.clientX, e.clientY); };
+  m.onchange = e => { const s = e.target.closest('[data-bsel]'); if (s) { b[s.dataset.bsel] = s.value; save(); renderBoard(); } };
+  m.onclick = e => {
+    const el = e.target;
+    const mn = el.closest('[data-bmenu]'); if (mn) { e.stopPropagation(); const r = mn.getBoundingClientRect(); return bdMenu(mn.dataset.bmenu, r.left, r.bottom + 4); }
+    const q = el.closest('[data-bqf]'); if (q) { const k = q.dataset.bqf; b.qf = b.qf.includes(k) ? b.qf.filter(x => x !== k) : [...b.qf, k]; save(); return renderBoard(); }
+    if (el.closest('[data-bclr]')) { b.qf = []; b.rf = b.pf = ''; UI.filter = ''; save(); return render(); }
+    const ln = el.closest('[data-blanes]'); if (ln) { b.lane = ln.dataset.blanes; save(); return renderBoard(); }
+    const dn = el.closest('[data-bdens]'); if (dn) { b.dens = dn.dataset.bdens; save(); return renderBoard(); }
+    const vw = el.closest('[data-bviews]'); if (vw) { e.stopPropagation(); return bdViewsMenu(vw); }
+    const gr = el.closest('[data-bgrp]'); if (gr) { const g = gr.dataset.bgrp; b.gc[g] = !b.gc[g]; save(); return renderBoard(); }
+    const cc = el.closest('[data-bcol]'); if (cc) { const k = cc.dataset.bcol, n = byS(k).length; b.cc[k] = bdColOpen(b, k, n); save(); return renderBoard(); }
+    const lh = el.closest('[data-blane]'); if (lh) { const k = b.lane + '|' + lh.dataset.blane; b.lc[k] = !b.lc[k]; save(); return renderBoard(); }
+    const c = el.closest('.bcard'); if (c) openDrawer(c.dataset.id);
+  };
+}
+function bdMenu(id, x, y) {
+  const t = byId(id); if (!t) return; const cur = stKey(t.status);
+  const m = $('#menu');
+  m.innerHTML = `<div class="mh">${esc(t.name)}</div><button data-m="bopen:${id}">Abrir detalles</button><button data-m="bgantt:${id}">Ver en Gantt</button>
+    <hr><div class="mh">Mover a estado</div><div class="mst">${BGROUPS.map(([g, gl, ks]) => `<div class="mg">${gl}</div>` + ks.map(k => { const s = STATUS.find(z => z[0] === k); return `<button data-m="bst:${id}:${k}" class="${k === cur ? 'on' : ''}"><i class="dot" style="background:${s[2]}"></i>${esc(s[1])}</button>`; }).join('')).join('')}</div>
+    <hr><div class="mh">Prioridad</div><div class="mpr">${PRIORITY.map(([k, l, c]) => `<button data-m="bpr:${id}:${k}" class="${(t.priority || 'normal') === k ? 'on' : ''}"><i class="dot" style="background:${c}"></i>${l}</button>`).join('')}</div>`;
+  m.classList.add('open', 'bmenu');
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 10)) + 'px'; m.style.top = Math.max(8, Math.min(y, innerHeight - m.offsetHeight - 10)) + 'px';
+}
+function bdViewsMenu(btn) {
+  const b = bdCfg();
+  openMenu(btn, `<div class="mh">Vistas guardadas</div>${b.views.length ? b.views.map((v, i) => `<div class="mvw"><button data-m="bvw:${i}">★ ${esc(v.n)}</button><button class="x" data-m="bvx:${i}" title="Eliminar vista">✕</button></div>`).join('') : '<div class="mh" style="text-transform:none;font-weight:400">Aún no hay vistas guardadas</div>'}
+    <hr><button data-m="bvsave">＋ Guardar vista actual…</button><button data-m="bvreset">Restablecer vista predeterminada</button>`);
+}
+function bdMenuAct(a) { // acciones del menú del tablero (data-m)
+  const b = bdCfg(), [k, id, v] = a.split(':');
+  if (k === 'bopen') return openDrawer(id);
+  if (k === 'bgantt') return geoToGantt(id);
+  if (k === 'bst') { const t = byId(id); if (t && stKey(t.status) !== v) mutate(() => setStatus(t, v)); return; }
+  if (k === 'bpr') { const t = byId(id); if (t && t.priority !== v) mutate(() => { t.priority = v; }); return; }
+  if (k === 'bvw') { const w = b.views[+id]; if (!w) return; Object.assign(b, JSON.parse(JSON.stringify(w.cfg))); UI.filter = w.cfg.filter || ''; delete b.filter; save(); return render(); }
+  if (k === 'bvx') { const w = b.views[+id]; if (w && confirm(`¿Eliminar la vista "${w.n}"?`)) { b.views.splice(+id, 1); save(); } return; }
+  if (k === 'bvsave') { const n = (prompt('Nombre de la vista:', 'Mi vista') || '').trim(); if (!n) return; const i = b.views.findIndex(w => w.n === n), cfg = bdView(b); if (i >= 0) b.views[i].cfg = cfg; else b.views.push({ n, cfg }); save(); return toast(`Vista "${n}" guardada`); }
+  if (k === 'bvreset') { Object.assign(b, { lane: 'none', dens: 'cmf', qf: [], gc: { del: true }, cc: {}, lc: {}, rf: '', pf: '' }); UI.filter = ''; save(); return render(); }
 }
 
 /* ---------- recursos y carga de trabajo ---------- */
@@ -1401,7 +1545,7 @@ function modal(title, body, onOk, okLabel = 'Guardar') {
 
 /* ---------- menús ---------- */
 function openMenu(btn, html) {
-  const m = $('#menu'); m.innerHTML = html; m.classList.add('open');
+  const m = $('#menu'); m.innerHTML = html; m.classList.remove('bmenu'); m.classList.add('open');
   const r = btn.getBoundingClientRect(); m.style.top = (r.bottom + 6) + 'px';
   m.style.left = Math.min(r.left, innerWidth - m.offsetWidth - 10) + 'px';
 }
@@ -1411,6 +1555,7 @@ function onMenu(e) {
   const a = b.dataset.m;
   if (a.startsWith('open:')) return openProject(a.slice(5));
   if (a === 'all') return openAll();
+  if (/^(bopen|bgantt|bst|bpr|bvw|bvx|bvsave|bvreset)(:|$)/.test(a)) return bdMenuAct(a);
   const fns = {
     pnew: () => { const p = newProject('Nuevo proyecto'); DB.projects.push(p); openProject(p.id); settingsModal(); },
     psample: () => { const cur = P; const p = sampleProject(); P = cur; p.name = "Nuevo proyecto"; DB.projects.push(p); openProject(p.id); settingsModal(); },
