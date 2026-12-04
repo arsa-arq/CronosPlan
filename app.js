@@ -746,6 +746,7 @@ function renderDrawer() {
   const S = UI.drSec = Object.assign({ cfg: true, ctl: true, rec: true, inf: false }, UI.drSec || {});
   const sec = (k, ttl, sub, html) => `<details class="dsec dsec-${k}" data-sec="${k}" ${S[k] ? 'open' : ''}><summary><span class="dsec-t">${ttl}</span>${sub ? `<small>${sub}</small>` : ''}</summary><div class="dsec-b">${html}</div></details>`;
   dr.innerHTML = `<div class="dr-h"><span class="tag" style="background:${sum ? '#e2e8f0' : t.milestone ? '#ede9fe' : '#ccfbf1'}">${sum ? 'Fase' : t.milestone ? 'Hito' : 'Tarea'} ${r.wbs}</span><span class="ttl">${esc(t.name)}</span><button class="x" data-close title="Cerrar">✕</button></div>
+  ${drNavHtml(t)}
   <div class="dr-b">
     ${sec('cfg', 'Configuración inicial', 'datos de planificación', `
     <div class="fld"><label>Nombre</label><input class="in" data-k="name" value="${esc(t.name)}"></div>
@@ -788,8 +789,50 @@ function renderDrawer() {
   </div>`;
   dr.classList.add('open'); if (keep) dr.querySelector('.dr-b').scrollTop = keep; drLayout(true);
 }
+/* selector de tarea del panel: cambia de tarea sin salir del módulo activo */
+function drNavAll() { const out = [], walk = ids => ids.forEach(id => { out.push(R[id].t); walk(R[id].kids); }); walk(T().filter(t => !t.parent).map(t => t.id)); return out; }
+const drTop = t => { let x = t; while (x.parent && byId(x.parent)) x = byId(x.parent); return x.id; };
+function drNavList() {
+  const N = UI.drNav = Object.assign({ area: '', q: '', leaf: false }, UI.drNav || {}), q = N.q.trim().toLowerCase();
+  if (N.area && !byId(N.area)) N.area = '';
+  return drNavAll().filter(t => (!N.area || drTop(t) === N.area) && (!N.leaf || !R[t.id].kids.length) && (!q || (R[t.id].wbs + ' ' + t.name).toLowerCase().includes(q)));
+}
+const drOpt = (x, cur) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${'\u00a0\u00a0'.repeat(R[x.id].lvl)}${R[x.id].wbs} ${esc(x.name)}</option>`;
+function drNavHtml(t) {
+  const L = drNavList(), N = UI.drNav, i = L.findIndex(x => x.id === t.id), tops = T().filter(x => !x.parent);
+  return `<div class="dr-nav">
+    <div class="dn-r"><select class="in" data-dnarea title="Filtrar por fase / área"><option value="">Todas las fases</option>${tops.map(x => `<option value="${x.id}" ${N.area === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+      <label class="chk" title="Mostrar solo tareas (sin fases)"><input type="checkbox" data-dnleaf ${N.leaf ? 'checked' : ''}> Solo tareas</label></div>
+    <div class="dn-r"><button class="btn" data-dnstep="-1" title="Tarea anterior" ${i <= 0 ? 'disabled' : ''}>◀</button>
+      <input class="in" data-dnq value="${esc(N.q)}" placeholder="Buscar tarea (código o nombre)…">
+      <button class="btn" data-dnstep="1" title="Tarea siguiente" ${i < 0 || i >= L.length - 1 ? 'disabled' : ''}>▶</button></div>
+    <div class="dn-r"><select class="in" data-dnsel title="Cambiar de tarea">${i < 0 ? `<option value="" selected>— ${R[t.id].wbs} ${esc(t.name)} (fuera del filtro) —</option>` : ''}${L.map(x => drOpt(x, t.id)).join('') || ''}</select><small class="dn-c">${i < 0 ? 0 : i + 1}/${L.length}</small></div>
+  </div>`;
+}
+function drGo(id) {
+  if (!id || id === UI.drawer || !byId(id)) return;
+  openDrawer(id);
+  if (UI.view === 'gantt') scrollToRow(id); else if (UI.view === 'geo' && hasLL(byId(id))) geoFocus(id);
+}
+function onDrNav(e) {
+  const el = e.target, dn = el.closest && el.closest('.dr-nav'); if (!dn) return false;
+  const N = UI.drNav, t = byId(UI.drawer);
+  if (e.type === 'click') { const b = el.closest('[data-dnstep]'); if (b) { const L = drNavList(), i = L.findIndex(x => x.id === t.id), n = L[i + +b.dataset.dnstep]; if (n) drGo(n.id); } return true; }
+  if (e.type === 'input' && el.dataset.dnq != null) { // filtra el desplegable sin redibujar el panel (mantiene el foco)
+    N.q = el.value; const L = drNavList(), sel = $('[data-dnsel]', dn), i = L.findIndex(x => x.id === t.id);
+    sel.innerHTML = (i < 0 ? `<option value="" selected>— ${L.length ? L.length + ' coincidencia' + (L.length === 1 ? '' : 's') : 'sin coincidencias'} —</option>` : '') + L.map(x => drOpt(x, t.id)).join('');
+    $('.dn-c', dn).textContent = (i < 0 ? 0 : i + 1) + '/' + L.length; return true; }
+  if (e.type === 'keydown') { if (el.dataset.dnq != null && e.key === 'Enter') { const L = drNavList(); if (L.length) drGo((L.find(x => x.id !== t.id) || L[0]).id); } return true; }
+  if (e.type !== 'change') return true;
+  if (el.dataset.dnsel != null) { drGo(el.value); return true; }
+  if (el.dataset.dnarea != null || el.dataset.dnleaf != null) {
+    if (el.dataset.dnarea != null) N.area = el.value; else N.leaf = el.checked;
+    const L = drNavList(); if (L.length && !L.some(x => x.id === t.id)) drGo(L[0].id); else renderDrawer(); return true; }
+  return true;
+}
 function onDrawer(e) {
   const el = e.target, id = UI.drawer, t = byId(id); if (!t) return;
+  if (onDrNav(e)) return;
   if (onRecDrawer(e, t)) return;
   if (e.type === 'click') {
     if (el.closest('[data-close]')) { UI.drawer = null; renderDrawer(); return; }
@@ -1892,7 +1935,7 @@ function init() {
     if (s) { const id = s.dataset.scope; if (id === ALLID) return openAll(); if (id === '+new') { const cur = P; const p = sampleProject(); P = cur; p.name = 'Nuevo proyecto'; DB.projects.push(p); openProject(p.id); return settingsModal(); } return openProject(id); }
     const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); };
   $('#toolbar').addEventListener('click', onToolbar); $('#toolbar').addEventListener('change', onToolbar);
-  $('#drawer').addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) (UI.drSec = UI.drSec || {})[d.dataset.sec] = d.open; }, true); $('#drawer').addEventListener('click', onDrawer); $('#drawer').addEventListener('change', onDrawer); $('#drawer').addEventListener('input', onDrawer);
+  $('#drawer').addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) (UI.drSec = UI.drSec || {})[d.dataset.sec] = d.open; }, true); $('#drawer').addEventListener('click', onDrawer); $('#drawer').addEventListener('change', onDrawer); $('#drawer').addEventListener('input', onDrawer); $('#drawer').addEventListener('keydown', e => { if (byId(UI.drawer)) onDrNav(e); });
   $('#menu').addEventListener('click', onMenu);
   $('#projBtn').onclick = e => { e.stopPropagation(); projectsMenu($('#projBtn')); };
   $('#ioBtn').onclick = e => { e.stopPropagation(); ioMenu($('#ioBtn')); };

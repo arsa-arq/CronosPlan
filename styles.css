@@ -139,6 +139,13 @@ main{flex:1;min-height:0;position:relative;display:flex}
 .dr-on .dr-split{display:block}
 .dr-split:hover,.dr-split.drag{background:var(--accent)}
 .dr-h{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.dr-nav{display:flex;flex-direction:column;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);background:#f8fafc}
+.dr-nav .dn-r{display:flex;gap:6px;align-items:center}
+.dr-nav .dn-r .in{flex:1;min-width:0;padding:5px 8px;font-size:12.5px}
+.dr-nav .btn{padding:4px 9px;font-size:12px}
+.dr-nav .btn:disabled{opacity:.4;cursor:default}
+.dr-nav .chk{font-size:12px;white-space:nowrap;display:flex;gap:4px;align-items:center;color:var(--muted)}
+.dr-nav .dn-c{color:var(--muted);font-size:11.5px;white-space:nowrap;min-width:38px;text-align:right}
 .dr-h .ttl{font-weight:600;font-size:14px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dr-b{flex:1;overflow:auto;padding:12px 14px 30px}
 .fld{margin-bottom:12px}
