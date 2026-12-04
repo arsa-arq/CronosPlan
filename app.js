@@ -358,9 +358,9 @@ function render(keepView) {
   $('#projName').textContent = ALL() ? (inAll().length === DB.projects.length ? 'Todos los proyectos (consolidado)' : `Consolidado: ${inAll().length} proyectos`) : P.name; renderTree();
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === UI.view));
   renderToolbar();
-  if (UI.view === 'res') UI.view = 'kpi'; if (UI.view === 'rcs') UI.view = 'cfgpe';
+  if (UI.view === 'res' || UI.view === 'dash') UI.view = 'kpi'; if (UI.view === 'rcs') UI.view = 'cfgpe';
   const v = UI.view;
-  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (CFG_V[v]) renderCfg(CFG_V[v]); else renderDash();
+  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (CFG_V[v]) renderCfg(CFG_V[v]); else renderDashboard();
   renderDrawer();
 }
 function uiMut(fn) { if (ALL()) { fn(); compute(); render(); } else mutate(fn); }
@@ -1057,38 +1057,6 @@ function bdMenuAct(a) { // acciones del menú del tablero (data-m)
 
 /* ---------- recursos y carga de trabajo ---------- */
 function projSpan() { let a = Infinity, b = -Infinity; T().forEach(t => { const r = R[t.id]; a = Math.min(a, startDay(r)); b = Math.max(b, endDay(r)); }); if (!isFinite(a)) { a = P.start; b = P.start + 30; } return { a, b }; }
-
-/* ---------- resumen ---------- */
-function renderDash() {
-  const ts = T(), leaves = ts.filter(t => !R[t.id].kids.length), tdy = todayDay(), { a, b } = projSpan();
-  const W = leaves.reduce((s, t) => s + R[t.id].w, 0) || 1;
-  const prog = ts.length ? Math.round(leaves.reduce((s, t) => s + R[t.id].pw, 0) / W * 100) : 0;
-  const planned = ts.length ? Math.round(leaves.reduce((s, t) => { const r = R[t.id], d = r.ef - r.es; if (!d) return s; const done = clamp(wi(tdy) - r.es, 0, d); return s + done; }, 0) / W * 100) : 0;
-  const late = leaves.filter(t => t.progress < 100 && endDay(R[t.id]) < tdy);
-  const crit = leaves.filter(t => R[t.id].crit);
-  const ms = leaves.filter(t => t.milestone).sort((x, y) => R[x.id].es - R[y.id].es);
-  const cost = ts.filter(t => !t.parent).reduce((s, t) => s + costTot(t.id).bac, 0);
-  const blEnd = P.baseline ? Math.max(...Object.values(P.baseline.tasks).map(x => x.e)) : null;
-  const varE = blEnd != null ? wi(b) - wi(blEnd) : null;
-  const k = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
-  const phases = ts.filter(t => !t.parent);
-  $('#main').innerHTML = `<div class="page"><h2>${esc(P.name)}</h2>
-    <div class="kpis">
-      ${k('Inicio', fmtL(a), '')}${k('Fin', fmtL(b), `${wi(b + 1) - wi(a)} días laborables`)}
-      ${k('Avance real', prog + '%', `Planeado a hoy: ${planned}%`, prog + 2 < planned ? 'var(--crit)' : '#059669')}
-      ${k('Tareas', `${leaves.filter(t => t.progress >= 100).length} / ${leaves.length}`, 'completadas')}
-      ${k('Atrasadas', late.length, 'fin vencido y sin terminar', late.length ? 'var(--crit)' : '')}
-      ${k('Ruta crítica', crit.length, 'tareas sin holgura')}
-      ${k('Presupuesto (BAC)', money(cost), 'costo total de las categorías')}
-      ${k('Vs. línea base', varE == null ? '—' : (varE > 0 ? '+' : '') + varE + ' d', varE == null ? 'Sin línea base guardada' : 'variación de la fecha fin', varE > 0 ? 'var(--crit)' : varE != null ? '#059669' : '')}
-    </div>
-    <h3>Fases</h3>${phases.length ? phases.map(t => { const r = R[t.id]; return `<div class="phase"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.wbs} ${esc(t.name)}</b><span class="pbar"><i style="width:${t.progress}%;background:${t.color || 'var(--accent)'}"></i></span><span>${t.progress}%</span><span style="color:var(--muted)">${fmtD(startDay(r))} – ${fmtD(endDay(r))}</span></div>`; }).join('') : '<div class="empty">Sin tareas</div>'}
-    <h3>Hitos</h3>${ms.length ? `<table class="tbl"><thead><tr><th>Hito</th><th>Fecha</th><th>Estado</th></tr></thead><tbody>${ms.map(t => { const d = startDay(R[t.id]); return `<tr><td>◆ ${esc(t.name)}</td><td>${fmtL(d)}</td><td>${t.progress >= 100 ? '<span class="tag" style="background:#d1fae5;color:#065f46">Cumplido</span>' : d < tdy ? '<span class="tag" style="background:#ffe4e6;color:#be123c">Vencido</span>' : `<span class="tag" style="background:#e0f2fe;color:#075985">En ${wi(d) - wi(tdy)} días háb.</span>`}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Sin hitos</div>'}
-    ${late.length ? `<h3>Tareas atrasadas</h3><table class="tbl"><thead><tr><th>Tarea</th><th>Fin previsto</th><th>Avance</th></tr></thead><tbody>${late.map(t => `<tr><td>${R[t.id].wbs} ${esc(t.name)}</td><td>${fmtL(endDay(R[t.id]))}</td><td>${t.progress}%</td></tr>`).join('')}</tbody></table>` : ''}
-  </div>`;
-  $('#main').onclick = null; $('#main').onchange = null;
-}
-
 
 /* ---------- dashboard: curva S e indicadores de rendimiento ---------- */
 // Contexto de cantidades (curva S física) usado por los tableros Estratégico y Operativo.
