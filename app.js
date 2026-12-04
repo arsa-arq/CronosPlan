@@ -1151,19 +1151,19 @@ function dwSCurve(C) {
   const X = d => L + (d - C.a + 1) * k, Y = v => Tp + h - v / 100 * h;
   const path = key => { const ps = C.S.filter(s => s[key] != null); return ps.length ? 'M' + ps.map(s => `${X(s.d).toFixed(1)} ${Y(s[key]).toFixed(1)}`).join('L') : ''; };
   let g = '';
-  for (let v = 0; v <= 100; v += 20) g += `<line x1="${L}" x2="${L + w}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e2e8f0"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="#64748b">${v}%</text>`;
+  for (let v = 0; v <= 100; v += 20) g += `<line x1="${L}" x2="${L + w}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${v}%</text>`;
   const step = (C.b - C.a) > 400 ? 3 : 1;
-  for (let d = C.a, i = 0; d <= C.b; d = unitNext(d, 'month'), i++) { const [y, m] = ymd(d); if (d > C.a && i % step === 0) g += `<line x1="${X(d)}" x2="${X(d)}" y1="${Tp}" y2="${Tp + h}" stroke="#f1f5f9"/><text x="${X(d) + 3}" y="${Tp + h + 16}" font-size="11" fill="#64748b">${MONTHS[m]} ${String(y).slice(2)}</text>`; }
+  for (let d = C.a, i = 0; d <= C.b; d = unitNext(d, 'month'), i++) { const [y, m] = ymd(d); if (d > C.a && i % step === 0) g += `<line x1="${X(d)}" x2="${X(d)}" y1="${Tp}" y2="${Tp + h}" style="stroke:var(--line-2)"/><text x="${X(d) + 3}" y="${Tp + h + 16}" font-size="11" style="fill:var(--muted)">${MONTHS[m]} ${String(y).slice(2)}</text>`; }
   if (C.tdy >= C.a && C.tdy <= C.b) g += `<line x1="${X(C.tdy)}" x2="${X(C.tdy)}" y1="${Tp}" y2="${Tp + h}" stroke="#f97316" stroke-dasharray="4 3"/><text x="${X(C.tdy) + 4}" y="${Tp + 12}" font-size="11" fill="#f97316">${P.cut ? 'Corte' : 'Hoy'}</text>`;
   const lg = (c, l, dash) => `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:16px"><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="${c}" stroke-width="3" ${dash ? 'stroke-dasharray="5 3"' : ''}/></svg>${l}</span>`;
-  return `<h3>Curva S de ejecución</h3><div style="background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px">
-    <div style="font-size:12px;color:#334155;margin-bottom:6px">${lg('#0d9488', 'Programado')}${C.base ? lg('#94a3b8', 'Línea base', 1) : ''}${lg('#f97316', 'Ejecutado')}</div>
+  return `<h3>Curva S de ejecución</h3><div style="background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px">
+    <div style="font-size:12px;color:var(--text2);margin-bottom:6px">${lg('#0d9488', 'Programado')}${C.base ? lg('#94a3b8', 'Línea base', 1) : ''}${lg('#f97316', 'Ejecutado')}</div>
     <svg id="scurve" viewBox="0 0 1000 340" style="width:100%;height:auto;display:block">${g}
       ${C.base ? `<path d="${path('b')}" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 4"/>` : ''}
       <path d="${path('p')}" fill="none" stroke="#0d9488" stroke-width="2.5"/>
       <path d="${path('e')}" fill="none" stroke="#f97316" stroke-width="3"/>
       ${C.SW.filter(s => s.e != null).map(s => `<circle cx="${X(s.d)}" cy="${Y(s.e)}" r="3" fill="#f97316"/>`).join('')}
-      <line id="scur" x1="0" x2="0" y1="${Tp}" y2="${Tp + h}" stroke="#0f172a" stroke-width="1" style="display:none"/></svg>
+      <line id="scur" x1="0" x2="0" y1="${Tp}" y2="${Tp + h}" stroke-width="1" style="display:none;stroke:var(--text)"/></svg>
     <div style="font-size:12px;color:var(--muted);margin-top:6px">Programado: cantidad programada de cada tarea repartida uniformemente en sus días laborables. Ejecutado: cantidades registradas en su fecha de ejecución. Solo cuentan las tareas con cantidad programada (${C.leaves.length}); el % es sobre la cantidad total programada.${C.base ? '' : ' Guarde una línea base en el Gantt para comparar con la programación original.'}</div></div>`;
 }
 function dwPeriods(C) {
@@ -1175,7 +1175,7 @@ function dwPeriods(C) {
 }
 function dwYield(C) {
   const ts = C.leaves.filter(t => +t.qp > 0);
-  if (!ts.length) return `<h3>Rendimientos por tarea</h3><div class="empty" style="background:#fff;border:1px solid var(--line);border-radius:12px">Defina la cantidad programada de las tareas (columna "Cant. prog." o panel de detalles) para ver rendimientos.</div>`;
+  if (!ts.length) return `<h3>Rendimientos por tarea</h3><div class="empty" style="background:var(--panel);border:1px solid var(--line);border-radius:12px">Defina la cantidad programada de las tareas (columna "Cant. prog." o panel de detalles) para ver rendimientos.</div>`;
   return `<h3>Rendimientos por tarea</h3><div class="wl-wrap"><table class="tbl" style="border:0;width:100%"><thead><tr><th>Tarea</th><th>Unidad</th><th>Programada</th><th>Ejecutada</th><th>%</th><th>Rend. programado</th><th>Rend. real</th><th>Días háb. restantes (est.)</th></tr></thead><tbody>
     ${ts.map(t => { const r = R[t.id], qe = qExec(t), dur = Math.max(1, r.ef - r.es), rp = t.qp / dur;
       const first = (t.log || []).filter(x => x.q > 0).map(x => x.d)[0];
@@ -1427,7 +1427,7 @@ function renderCosts() {
     <h3>Por fase y tarea</h3>
     ${rows.length ? `<div class="wl-wrap"><table class="tbl rtab" style="width:100%"><thead><tr><th>Tarea</th><th class="num">Avance</th>${H}<th class="num">Facturación</th><th class="num">Resultado</th></tr></thead><tbody>
       ${rows.map(([id, lvl, k]) => { const r = R[id], sum = r.kids.length > 0;
-        return `<tr data-id="${id}" style="${sum ? 'font-weight:600;background:#f8fafc' : ''}"><td style="padding-left:${10 + lvl * 16}px">${sum ? `<span class="tog" data-ctog="${id}">${r.t.collapsedCost ? '▶' : '▼'}</span>` : ''}${r.wbs} ${esc(r.t.name)}</td><td class="num">${r.t.progress}%</td>${k.bac || k.ac ? evRow(k) : '<td colspan="8"></td>'}<td class="num">${k.fac ? money(k.fac) : ''}</td><td class="num" style="color:${cVar(k.res)}">${k.fac || k.ac ? money(k.res) : ''}</td></tr>`; }).join('')}
+        return `<tr data-id="${id}" style="${sum ? 'font-weight:600;background:var(--hover)' : ''}"><td style="padding-left:${10 + lvl * 16}px">${sum ? `<span class="tog" data-ctog="${id}">${r.t.collapsedCost ? '▶' : '▼'}</span>` : ''}${r.wbs} ${esc(r.t.name)}</td><td class="num">${r.t.progress}%</td>${k.bac || k.ac ? evRow(k) : '<td colspan="8"></td>'}<td class="num">${k.fac ? money(k.fac) : ''}</td><td class="num" style="color:${cVar(k.res)}">${k.fac || k.ac ? money(k.res) : ''}</td></tr>`; }).join('')}
       </tbody></table></div>` : '<div class="empty">Aún no hay costos. Abra una tarea (doble clic en el Gantt) y registre BAC, AC y cobros.</div>'}
     <p style="color:var(--muted);font-size:12px">BAC: costo total registrado en la categoría · PV = BAC × % programado a la fecha de corte (según fechas y duración de la tarea) · EV = BAC × % de avance real · AC = costo real registrado · Resultado = facturación (cobros) − AC. Clic en una tarea para editar sus costos.</p></div>`;
   const m = $('#main'); m.oninput = null; m.onchange = e => onCutChange(e);
@@ -1452,7 +1452,7 @@ function costCSV() {
 function dwEvm() {
   const roots = T().filter(t => !t.parent), cut = cutDay(), tot = { bac: 0, pv: 0, ev: 0, ac: 0, fac: 0, res: 0 };
   roots.forEach(t => { const k = costTot(t.id, cut); for (const f in tot) tot[f] += k[f]; });
-  if (!tot.bac && !tot.fac && !tot.ac) return `<h3>Valor ganado (costos)</h3><div class="empty" style="background:#fff;border:1px solid var(--line);border-radius:12px">Registre el costo total (BAC) y el costo real (AC) por categoría en las tareas para calcular CV, SV, CPI y SPI.</div>`;
+  if (!tot.bac && !tot.fac && !tot.ac) return `<h3>Valor ganado (costos)</h3><div class="empty" style="background:var(--panel);border:1px solid var(--line);border-radius:12px">Registre el costo total (BAC) y el costo real (AC) por categoría en las tareas para calcular CV, SV, CPI y SPI.</div>`;
   const X = evmIdx(tot), k = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
   return `<h3>Valor ganado (costos) · corte ${fmtL(cut)}</h3><div class="kpis">
     ${k('PV · planificado', money(tot.pv), `de ${money(tot.bac)} (BAC)`)}${k('EV · ganado', money(tot.ev), '')}${k('AC · costo real', money(tot.ac), '')}
@@ -1550,11 +1550,37 @@ function openMenu(btn, html) {
   m.style.left = Math.min(r.left, innerWidth - m.offsetWidth - 10) + 'px';
 }
 function closeMenu() { $('#menu').classList.remove('open'); }
+
+/* ---------- temas visuales (globales, se guardan en este navegador) ---------- */
+const THEME_KEY = 'cronosplan.theme';
+const THEMES = [
+  ['system', 'Sistema', 'Sigue el modo claro/oscuro del equipo', ['#f4f6f8', '#0f172a', '#0d9488']],
+  ['light', 'Día', 'Claro y neutro', ['#f4f6f8', '#ffffff', '#0d9488']],
+  ['dark', 'Noche', 'Oscuro, descansa la vista', ['#0b1120', '#111827', '#14b8a6']],
+  ['cronos', 'Cronos', 'Mitología griega: mármol, oro y azul egeo', ['#ede6d6', '#0b2545', '#e3b54a']],
+  ['times', 'Times', 'Tonos cálidos de Claude: terracota y crema', ['#f0eee6', '#d97757', '#262624']]
+];
+const themePref = () => { try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (e) { return 'system'; } };
+const sysDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(pref) {
+  pref = pref || themePref();
+  const t = pref === 'system' ? (sysDark.matches ? 'dark' : 'light') : pref;
+  document.documentElement.dataset.theme = t;
+  const th = THEMES.find(x => x[0] === pref) || THEMES[0], lb = $('#themeLbl'); if (lb) lb.textContent = th[1];
+}
+function setTheme(pref) { try { localStorage.setItem(THEME_KEY, pref); } catch (e) { } applyTheme(pref); toast('Tema: ' + (THEMES.find(x => x[0] === pref) || THEMES[0])[1]); }
+function themeMenu(btn) {
+  const cur = themePref();
+  openMenu(btn, `<div class="mh">Tema de la interfaz</div>${THEMES.map(([k, l, d, c]) => `<button class="thm ${k === cur ? 'on' : ''}" data-m="theme:${k}" title="${d}"><span class="sw">${c.map(x => `<i style="background:${x}"></i>`).join('')}</span>${l}<small>${k === cur ? '✓' : ''}</small></button>`).join('')}`);
+  const m = $('#menu'); m.style.left = Math.min(btn.getBoundingClientRect().left, innerWidth - m.offsetWidth - 10) + 'px';
+}
+sysDark.addEventListener('change', () => { if (themePref() === 'system') applyTheme('system'); });
 function onMenu(e) {
   const b = e.target.closest('[data-m]'); if (!b) return; closeMenu();
   const a = b.dataset.m;
   if (a.startsWith('open:')) return openProject(a.slice(5));
   if (a === 'all') return openAll();
+  if (a.startsWith('theme:')) return setTheme(a.slice(6));
   if (/^(bopen|bgantt|bst|bpr|bvw|bvx|bvsave|bvreset)(:|$)/.test(a)) return bdMenuAct(a);
   const fns = {
     pnew: () => { const p = newProject('Nuevo proyecto'); DB.projects.push(p); openProject(p.id); settingsModal(); },
@@ -2155,6 +2181,7 @@ function init() {
   $('#menu').addEventListener('click', onMenu);
   $('#projBtn').onclick = e => { e.stopPropagation(); projectsMenu($('#projBtn')); };
   $('#ioBtn').onclick = e => { e.stopPropagation(); ioMenu($('#ioBtn')); };
+  $('#themeBtn').onclick = e => { e.stopPropagation(); themeMenu($('#themeBtn')); }; applyTheme();
   $('#settingsBtn').onclick = () => ALL() ? toast('Elija un proyecto en el árbol para configurarlo') : settingsModal();
   applySide();
   const ss = $('#sideSplit');
@@ -2168,7 +2195,7 @@ function init() {
     ds.onpointerup = () => { ds.classList.remove('drag'); ds.onpointermove = ds.onpointerup = null; save(); render(); }; });
   $('#fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
   document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('#menu') && !e.target.closest('#projBtn,#ioBtn,[data-a="baseline"]')) closeMenu();
+    if (!e.target.closest('#menu') && !e.target.closest('#projBtn,#ioBtn,#themeBtn,[data-a="baseline"]')) closeMenu();
     if (!e.target.closest('#pop') && !e.target.closest('path.hit')) closePop();
   });
   document.addEventListener('keydown', onKey);
