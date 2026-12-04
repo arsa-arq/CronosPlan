@@ -8,7 +8,15 @@ const DAYMS = 86400000, RH = 34;
 const BASE_DAY = Math.floor(Date.UTC(1990, 0, 1) / DAYMS), SPAN = 45000;
 const STORE = 'cronosplan.v1';
 const ZOOMS = { day: { ppd: 30, l: 'Día' }, week: { ppd: 13, l: 'Semana' }, month: { ppd: 4, l: 'Mes' }, quarter: { ppd: 1.5, l: 'Trimestre' } };
-const STATUS = [['todo', 'Pendiente', '#94a3b8'], ['doing', 'En curso', '#3b82f6'], ['review', 'En revisión', '#f59e0b'], ['done', 'Completada', '#10b981']];
+const STATUS = [['E0', 'E0 · Oferta', '#a78bfa'], ['E1', 'E1 · Solicitado', '#94a3b8'], ['E2', 'E2 · Programado', '#64748b'], ['E3', 'E3 · En Ejecución', '#3b82f6'],
+  ['E4', 'E4 · Terminado', '#10b981'], ['E5', 'E5 · Suspendido', '#f97316'], ['E6', 'E6 · Eliminado', '#ef4444'], ['E7', 'E7 · En Revisión ÁREA', '#f59e0b'],
+  ['E8', 'E8 · Entregado R-A', '#06b6d4'], ['E9', 'E9 · Entregado R-B', '#0891b2'], ['E10', 'E10 · Entregado R-C', '#0e7490'], ['E11', 'E11 · En Revisión DIG', '#eab308'],
+  ['E12', 'E12 · Entregado R-0', '#14b8a6'], ['E13', 'E13 · Facturado', '#16a34a'], ['E14', 'E14 · En Informe Final', '#8b5cf6'], ['E15', 'E15 · Lecciones Aprendidas', '#334155']];
+const ST_DEF = 'E2', ST_OLD = { todo: 'E2', doing: 'E3', review: 'E7', done: 'E4' };
+const stN = k => { const m = /^E(\d+)$/.exec(k || ''); return m ? +m[1] : -1; };
+const stKey = k => ST_OLD[k] || (STATUS.some(s => s[0] === k) ? k : ST_DEF); // migra estados anteriores al equivalente E0–E15
+const stDone = k => k === 'E4' || stN(k) >= 7; // terminado o en etapas posteriores (revisión, entregas, facturación, cierre)
+const stPre = k => stN(k) >= 0 && stN(k) <= 3; // antes de terminar (E0–E3)
 const PRIORITY = [['low', 'Baja', '#94a3b8'], ['normal', 'Normal', '#3b82f6'], ['high', 'Alta', '#f97316'], ['urgent', 'Urgente', '#e11d48']];
 const COLORS = ['#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899', '#f97316', '#eab308', '#22c55e', '#64748b'];
 const RCOLORS = ['#0ea5e9', '#8b5cf6', '#f97316', '#10b981', '#ec4899', '#eab308', '#6366f1', '#ef4444'];
@@ -82,7 +90,7 @@ function newProject(name) {
 }
 function newTask(o) {
   return Object.assign({ id: uid(), name: 'Nueva tarea', parent: null, start: P.start, dur: 1, milestone: false, progress: 0,
-    status: 'todo', priority: 'normal', color: '', deps: [], res: [], cost: 0, notes: '', collapsed: false }, o);
+    status: ST_DEF, priority: 'normal', color: '', deps: [], res: [], cost: 0, notes: '', collapsed: false }, o);
 }
 const T = () => P.tasks;
 const byId = id => R[id] && R[id].t;
@@ -93,7 +101,7 @@ const durOf = r => r.ef - r.es;
 
 /* ---------- cálculo: jerarquía, programación automática, ruta crítica ---------- */
 function compute() {
-  const tasks = T(); R = {}; tasks.forEach(t => { if ((t.costs && t.costs.length) || t.cobros) normCosts(t); });
+  const tasks = T(); R = {}; tasks.forEach(t => { t.status = stKey(t.status); if ((t.costs && t.costs.length) || t.cobros) normCosts(t); });
   tasks.forEach(t => { R[t.id] = { t, kids: [], lvl: 0, wbs: '' }; });
   tasks.forEach(t => { if (t.parent && R[t.parent] && t.parent !== t.id) R[t.parent].kids.push(t.id); else t.parent = null; });
   const num = (ids, pre, lvl) => ids.forEach((id, i) => { const r = R[id]; r.wbs = pre + (i + 1); r.lvl = lvl; num(r.kids, r.wbs + '.', lvl + 1); });
@@ -302,9 +310,10 @@ function setProgress(t, v, fromQty) {
   v = clamp(Math.round(v), 0, 100);
   if (!fromQty && +t.qp > 0) { const want = t.qp * v / 100, d = want - qExec(t); if (Math.abs(d) > 1e-9) { (t.log = t.log || []).push({ d: todayDay(), q: d }); } }
   t.progress = v; logProgress(t);
-  if (t.progress >= 100) t.status = 'done';
-  else if (t.progress > 0 && (t.status === 'todo' || t.status === 'done')) t.status = 'doing';
-  else if (t.progress === 0 && t.status === 'done') t.status = 'todo';
+  t.status = stKey(t.status);
+  if (t.progress >= 100) { if (stPre(t.status)) t.status = 'E4'; }
+  else if (t.progress > 0 && (stN(t.status) <= 2 || t.status === 'E4')) t.status = 'E3';
+  else if (t.progress === 0 && t.status === 'E4') t.status = ST_DEF;
 }
 function setPredText(t, v) {
   const out = [];
@@ -857,7 +866,7 @@ function onDrawer(e) {
   if (el.dataset.k) {
     const k = el.dataset.k, v = el.value;
     if (['start', 'end', 'dur', 'prog', 'name'].includes(k)) return applyField(id, k, v);
-    return mutate(() => { if (k === 'status') { t.status = v; if (v === 'done') setProgress(t, 100); } else if (k === 'cost') t.cost = +v || 0; else if (k === 'qp') { t.qp = Math.max(0, +v || 0); syncQtyProgress(t); } else t[k] = v; });
+    return mutate(() => { if (k === 'status') { t.status = v; if (stDone(v) && t.progress < 100) setProgress(t, 100); } else if (k === 'cost') t.cost = +v || 0; else if (k === 'qp') { t.qp = Math.max(0, +v || 0); syncQtyProgress(t); } else t[k] = v; });
   }
   if (el.dataset.geo) return onGeoInput(t, el);
   if (el.dataset.cc) return mutate(() => { normCosts(t); const it = t.costs.find(x => x.cat === el.dataset.cc); if (it) it[el.dataset.cf] = Math.max(0, parseM(el.value)); });
@@ -883,7 +892,7 @@ function saveBaseline() {
 function renderBoard() {
   const f = UI.filter.trim().toLowerCase();
   const leaves = T().filter(t => !R[t.id].kids.length && (!f || t.name.toLowerCase().includes(f)));
-  $('#main').innerHTML = `<div class="board">${STATUS.map(([k, l, c]) => { const ts = leaves.filter(t => (t.status || 'todo') === k);
+  $('#main').innerHTML = `<div class="board">${STATUS.map(([k, l, c]) => { const ts = leaves.filter(t => stKey(t.status) === k);
     return `<div class="col" data-st="${k}"><div class="col-h"><span class="chip" style="width:10px;height:10px;background:${c}"></span>${l}<span class="n">${ts.length}</span></div>
     <div class="col-b">${ts.map(t => { const r = R[t.id], pr = PRIORITY.find(p => p[0] === t.priority) || PRIORITY[1], par = t.parent && byId(t.parent);
       const late = t.progress < 100 && endDay(r) < todayDay();
@@ -898,7 +907,7 @@ function renderBoard() {
   m.ondragleave = e => { if (!e.relatedTarget || !e.relatedTarget.closest('.col')) $$('.col.over').forEach(x => x.classList.remove('over')); };
   m.ondrop = e => { const col = e.target.closest('.col'); $$('.col.over').forEach(x => x.classList.remove('over')); if (!col) return; e.preventDefault();
     const id = e.dataTransfer.getData('text/plain'), t = byId(id); if (!t || t.status === col.dataset.st) return;
-    mutate(() => { const st = col.dataset.st; if (st === 'done') setProgress(t, 100); else if (t.progress >= 100) setProgress(t, st === 'todo' ? 0 : 90); else if (st === 'todo') setProgress(t, 0); t.status = st; }); };
+    mutate(() => { const st = col.dataset.st, n = stN(st); if (stDone(st)) { if (t.progress < 100) setProgress(t, 100); } else if (n <= 2) setProgress(t, 0); else if (n === 3 && t.progress >= 100) setProgress(t, 90); t.status = st; }); };
   m.onclick = e => { const c = e.target.closest('.card'); if (c) openDrawer(c.dataset.id); };
 }
 
@@ -1098,7 +1107,7 @@ function repFmt(k, v) {
   return String(v);
 }
 function renderReports() {
-  const F = P.report = Object.assign(repDefaults(), P.report || {}); if (ALL()) DB.allReport = F;
+  const F = P.report = Object.assign(repDefaults(), P.report || {}); if (ALL()) DB.allReport = F; if (F.status) F.status = stKey(F.status);
   const L = F.kind === 'log', colsDef = L ? LCOLS : RCOLS, cols = (L ? F.lcols : F.cols).filter(k => colsDef.some(c => c[0] === k));
   let rows = repData(F);
   const sk = F.sort && cols.includes(F.sort) ? F.sort : (L ? 'date' : 'wbs');
@@ -1326,7 +1335,7 @@ function buildAll() {
     P = q; buildCal(); compute();
     A.start = Math.min(A.start, q.start);
     const rid = 'prj_' + q.id, color = COLORS[qi % COLORS.length];
-    const root = { id: rid, name: q.name, parent: null, start: q.start, dur: 1, milestone: false, progress: 0, status: 'todo', priority: 'normal', color: '#334155', deps: [], res: [], cost: 0, notes: '', collapsed: false, _src: q.id };
+    const root = { id: rid, name: q.name, parent: null, start: q.start, dur: 1, milestone: false, progress: 0, status: ST_DEF, priority: 'normal', color: '#334155', deps: [], res: [], cost: 0, notes: '', collapsed: false, _src: q.id };
     A.tasks.push(root);
     const rmap = {};
     (q.resources || []).forEach(r => { const k = 'res:' + r.name.trim().toLowerCase(); rmap[r.id] = k; if (!resMap[k]) { resMap[k] = Object.assign({}, r, { id: k }); A.resources.push(resMap[k]); } });
@@ -1819,7 +1828,7 @@ function geoBases() { // solo servicios Esri sin clave de API (CARTO exige clave
   };
 }
 const geoTasks = () => T().filter(isGeo);
-function geoFilter() { const F = UI.geoF = UI.geoF || { cats: GEO_CATS.map(g => g[0]), status: '' }; return F; }
+function geoFilter() { const F = UI.geoF = UI.geoF || { cats: GEO_CATS.map(g => g[0]), status: '' }; if (F.status) F.status = stKey(F.status); return F; }
 function geoShown() { const F = geoFilter(); return geoTasks().filter(t => F.cats.includes(geoCat(t)[0]) && (!F.status || t.status === F.status)); }
 function geoPopup(t) {
   const r = R[t.id], c = geoCat(t), st = STATUS.find(s => s[0] === t.status) || STATUS[0], src = ALL() ? DB.projects.find(p => p.id === t._src) : null;

@@ -197,7 +197,7 @@ textarea.in{min-height:80px;resize:vertical}
 
 /* board */
 .board{display:flex;gap:14px;padding:16px;overflow:auto;flex:1;align-items:flex-start}
-.col{background:#eef2f6;border-radius:12px;width:290px;flex:0 1 290px;min-width:200px;display:flex;flex-direction:column;max-height:100%}
+.col{background:#eef2f6;border-radius:12px;width:240px;flex:0 0 240px;min-width:200px;display:flex;flex-direction:column;max-height:100%}
 .col-h{padding:10px 12px;font-weight:600;display:flex;align-items:center;gap:8px}
 .col-h .n{margin-left:auto;color:var(--muted);font-weight:400}
 .col-b{padding:0 10px 10px;overflow:auto;min-height:60px;display:flex;flex-direction:column;gap:8px}
