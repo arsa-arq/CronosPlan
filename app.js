@@ -221,7 +221,7 @@ function load() {
 let saveT;
 function save() {
   GVER++; if (DB.projects) catMigrate();
-  DB.ui = { q: 1, bd: UI.bd, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
@@ -1091,8 +1091,7 @@ function renderDash() {
 
 
 /* ---------- dashboard: curva S e indicadores de rendimiento ---------- */
-// Cada indicador es un "widget": función que recibe el contexto y devuelve HTML. Para agregar uno nuevo, súmelo a DASH_WIDGETS.
-const DASH_WIDGETS = [dwKpis, dwSCurve, dwPeriods, dwYield]; // widgets de cantidades; dwEvm (costos) va siempre
+// Contexto de cantidades (curva S física) usado por los tableros Estratégico y Operativo.
 function dashCtx() {
   const tdy = cutDay(), { a, b } = projSpan();
   // Solo las tareas con cantidad programada construyen la curva S (peso = cantidad programada)
@@ -1112,26 +1111,235 @@ function dashCtx() {
   const a0 = Math.min(...leaves.map(t => startDay(R[t.id]))), b0 = Math.max(...leaves.map(t => endDay(R[t.id])));
   return { a0, b0, tdy, a: a2, b: b2, leaves, ws, W, S, SW, plan, base, real, mode };
 }
+/* ---------- dashboard por nivel: Gerencial (CEO), Estratégico y Operativo ---------- */
+const DLVL = [['ceo', 'Gerencial (CEO)', 'Cartera de la firma: rentabilidad, salud de los proyectos, facturación y capacidad'],
+  ['est', 'Estratégico', 'Desempeño y pronóstico del proyecto: valor ganado, fases, hitos, ruta crítica y riesgos'],
+  ['ope', 'Operativo', 'Ejecución del día y de la semana: agenda, atrasos, recursos en campo, rendimientos y registros']];
+const dK = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
+const dCard = (title, body, extra) => `<div class="db-card${extra ? ' ' + extra : ''}"><h4>${title}</h4>${body}</div>`;
+const dPct = v => v == null || !isFinite(v) ? '—' : (Math.round(v * 10) / 10).toLocaleString('es-CO') + '%';
+const dHB = (rows, fmt) => { const mx = Math.max(1e-9, ...rows.map(r => Math.abs(r.v))); // barras horizontales [{l, v, c, s}]
+  return rows.length ? `<div class="db-hb">${rows.map(r => `<div class="db-hr" ${r.attr || ''}><span title="${esc(r.l)}">${esc(r.l)}</span><div class="db-tr"><i style="width:${Math.abs(r.v) / mx * 100}%;background:${r.c || 'var(--accent)'}"></i></div><b>${fmt ? fmt(r.v) : r.v}</b></div>`).join('')}</div>` : '<div class="empty">Sin datos</div>'; };
+const dPR = (l, plan, real, sub, attr) => `<div class="db-pr${l ? '' : ' nl'}" ${attr || ''}>${l ? `<span title="${esc(l)}">${esc(l)}</span>` : ''}<div class="db-pb"><i class="p" style="width:${clamp(plan, 0, 100)}%"></i><i class="r" style="width:${clamp(real, 0, 100)}%;background:${real + 2 < plan ? 'var(--crit)' : '#059669'}"></i></div><b>${Math.round(real)}% <small>/ ${Math.round(plan)}%</small></b>${sub ? `<em>${sub}</em>` : ''}</div>`;
+const dLight = h => `<i class="db-sem ${h}" title="${{ g: 'En control', a: 'En observación', r: 'En riesgo', x: 'Terminado' }[h]}"></i>`;
+function dHealth(o) { if (o.prog >= 100) return 'x'; const s = o.spi, c = o.cpi;
+  if ((s != null && s < 0.9) || (c != null && c < 0.9) || (o.ac > 0 && o.res < 0 && o.prog > 50)) return 'r';
+  if ((s != null && s < 0.97) || (c != null && c < 1) || o.late) return 'a'; return 'g'; }
+function dProj(cut) { // indicadores del proyecto activo (P/R ya calculados)
+  const ts = T(), leaves = ts.filter(t => !R[t.id].kids.length), roots = ts.filter(t => !t.parent);
+  const W = leaves.reduce((s, t) => s + R[t.id].w, 0);
+  const prog = W ? leaves.reduce((s, t) => s + R[t.id].pw, 0) / W * 100 : (leaves.length ? leaves.filter(t => t.progress >= 100).length / leaves.length * 100 : 0);
+  const plan = W ? leaves.reduce((s, t) => s + R[t.id].w * planFrac(t, cut), 0) / W * 100 : 0;
+  const k = { bac: 0, pv: 0, ev: 0, ac: 0, fac: 0, res: 0 }; roots.forEach(t => { const x = costTot(t.id, cut); for (const f in k) k[f] += x[f]; });
+  let a = Infinity, b = -Infinity; ts.forEach(t => { const r = R[t.id]; a = Math.min(a, startDay(r)); b = Math.max(b, endDay(r)); }); if (!isFinite(a)) a = b = cut;
+  const live = leaves.filter(t => t.status !== 'E6');
+  const late = live.filter(t => t.progress < 100 && endDay(R[t.id]) < cut);
+  const blEnd = P.baseline && Object.keys(P.baseline.tasks).length ? Math.max(...Object.values(P.baseline.tasks).map(x => x.e)) : null;
+  const spi = k.pv > 0 ? k.ev / k.pv : plan > 0 ? prog / plan : null, cpi = k.ac > 0 ? k.ev / k.ac : null;
+  const durW = wi(b + 1) - wi(a), spiP = plan > 0 ? prog / plan : null;
+  const fin = prog >= 100 ? null : spiP && spiP > 0.05 && cut >= a ? wd(wi(a) + Math.round(durW / Math.min(spiP, 5)) - 1) : b;
+  return { ts, leaves, live, roots, prog, plan, ...k, a, b, late, blEnd, varE: blEnd != null ? wi(b) - wi(blEnd) : null, spi, cpi, fin, crit: live.filter(t => R[t.id].crit && t.progress < 100) };
+}
+function dPortfolio(cut) {
+  const cur = P, out = [];
+  DB.projects.forEach((q, qi) => { P = q; buildCal(); compute(); const o = dProj(cut);
+    const stg = {}; o.live.forEach(t => { const g = (BGROUPS.find(g => g[2].includes(t.status)) || BGROUPS[0])[0]; const c = costTot(t.id, cut); stg[g] = (stg[g] || 0) + (c.bac || 0); });
+    const cob = []; q.tasks.forEach(t => (t.cobros || []).forEach(c => cob.push(c)));
+    out.push({ id: q.id, name: q.name, col: RCOLORS[qi % RCOLORS.length], prog: o.prog, plan: o.plan, bac: o.bac, pv: o.pv, ev: o.ev, ac: o.ac, fac: o.fac, res: o.res, spi: o.spi, cpi: o.cpi,
+      a: o.a, b: o.b, fin: o.fin, varE: o.varE, late: o.late.length, n: o.live.length, stg, cob });
+  });
+  P = cur; if (P) { buildCal(); compute(); }
+  out.forEach(o => o.h = dHealth(o));
+  return out;
+}
+function dCapacity(day) { // personal y equipos del catálogo ocupados en el día (cualquier turno)
+  const G = gOcc(), C = catDB(), r = {};
+  ['pe', 'eq'].forEach(kind => { const act = C[kind].filter(x => !x.off); let busy = 0, over = 0;
+    act.forEach(x => { const o = G.M[rcKey(kind, x.c)] || {}, ld = Math.max(0, ...['D', 'N'].map(s => rcSum(o[day + s] || []))); if (ld > 0) busy++; if (ld > 100) over++; });
+    r[kind] = { tot: act.length, busy, over }; });
+  return r;
+}
 function renderDashboard() {
-  const C = dashCtx();
-  $('#main').innerHTML = `<div class="page"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h2 style="margin:4px 0">Dashboard · ${esc(P.name)}</h2><span class="grow"></span>
-    ${cutInput()}</div>
-    ${dwEvm()}
-    <h3 style="margin-top:26px">Avance físico (cantidades) <small style="color:var(--muted);font-weight:400">${C.leaves.length} tareas con cantidad programada</small></h3>
-    ${C.leaves.length ? DASH_WIDGETS.map(f => f(C)).join('') : '<div class="empty">Ninguna tarea tiene cantidad programada. Defínala en la columna "Cant. prog." del Gantt o en el panel de detalles de la tarea para construir la curva S.</div>'}</div>`;
-  const m = $('#main'); m.onchange = e => onCutChange(e);
-  m.onclick = e => { if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); } const b = e.target.closest('[data-dw]'); if (b) { P.dashW = b.dataset.dw; save(); render(); } };
+  const lv = DLVL.some(x => x[0] === UI.dlv) ? UI.dlv : (UI.dlv = 'ceo'), L = DLVL.find(x => x[0] === lv), cut = cutDay();
+  let body;
+  try { body = lv === 'ceo' ? dbCeo(cut) : lv === 'est' ? dbEst(cut) : dbOpe(cut); } catch (err) { console.error(err); body = `<div class="empty">No fue posible calcular el tablero: ${esc(err.message)}</div>`; }
+  $('#main').innerHTML = `<div class="page db">
+    <div class="db-top"><div class="db-sel" role="tablist" aria-label="Tipo de tablero">${DLVL.map(([k, l]) => `<button data-dlv="${k}" class="${k === lv ? 'on' : ''}" role="tab" aria-selected="${k === lv}">${l}</button>`).join('')}</div>
+      <span class="grow"></span>${cutInput()}</div>
+    <div class="db-hd"><h2>Tablero ${L[1]} · ${esc(lv === 'ceo' ? 'Toda la firma (' + DB.projects.length + ' proyectos)' : P.name)}</h2><span>${L[2]}</span></div>
+    ${body}</div>`;
+  const m = $('#main'); m.oninput = null; m.onchange = e => onCutChange(e);
+  m.onclick = e => {
+    if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); }
+    const b = e.target.closest('[data-dlv]'); if (b) { UI.dlv = b.dataset.dlv; save(); return render(); }
+    const p = e.target.closest('[data-dprj]'); if (p) { UI.dlv = 'est'; return openProject(p.dataset.dprj); }
+    const t = e.target.closest('[data-id]'); if (t && byId(t.dataset.id)) openDrawer(t.dataset.id);
+  };
   const svg = $('#scurve'); if (svg) {
+    const C = svg._C = dashCtx();
     svg.onmousemove = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 1000; const g = svg._geo; if (!g) return;
       const d = Math.round(g.a + (x - g.L) / g.k); if (d < g.a || d > g.b) return hideTip();
       const p = C.plan(d), bb = C.base ? C.base(d) : null, ex = d <= C.tdy ? C.real(d) : null;
       const ln = $('#scur'); ln.setAttribute('x1', g.X(d)); ln.setAttribute('x2', g.X(d)); ln.style.display = '';
       tip(e, `${fmtL(d)} · Programado ${p.toFixed(1)}%` + (bb != null ? ` · Línea base ${bb.toFixed(1)}%` : '') + (ex != null ? ` · Ejecutado ${ex.toFixed(1)}%` : '')); };
     svg.onmouseleave = () => { hideTip(); $('#scur').style.display = 'none'; };
-    const L = 50, Rr = 20, Tp = 20, B = 40, w = 1000 - L - Rr, h = 340 - Tp - B, k = w / Math.max(1, C.b - C.a + 1);
-    svg._geo = { a: C.a, b: C.b, L, k, X: d => L + (d - C.a + 1) * k };
+    const L0 = 50, w = 1000 - L0 - 20, k = w / Math.max(1, C.b - C.a + 1);
+    svg._geo = { a: C.a, b: C.b, L: L0, k, X: d => L0 + (d - C.a + 1) * k };
   }
 }
+
+/* --- Gerencial (CEO): cartera de la firma --- */
+function dbCeo(cut) {
+  const PF = dPortfolio(cut), act = PF.filter(o => o.prog < 100), S = f => PF.reduce((s, o) => s + (o[f] || 0), 0);
+  const bac = S('bac'), pv = S('pv'), ev = S('ev'), ac = S('ac'), fac = S('fac'), res = fac - ac;
+  const cpi = ac ? ev / ac : null, spi = pv ? ev / pv : null, mg = fac ? res / fac * 100 : null;
+  const risk = PF.filter(o => o.h === 'r').length, obs = PF.filter(o => o.h === 'a').length, cap = dCapacity(cut);
+  const pctCap = c => c.tot ? Math.round(c.busy / c.tot * 100) : null;
+  // facturación mensual (últimos 12 meses hasta el corte)
+  const [cy, cm] = ymd(cut), months = []; for (let i = 11; i >= 0; i--) { let y = cy, mo = cm - i; while (mo < 0) { mo += 12; y--; } months.push({ y, m: mo, v: 0 }); }
+  PF.forEach(o => o.cob.forEach(c => { if (c.d == null || c.d > cut) return; const [y, mo] = ymd(c.d), x = months.find(z => z.y === y && z.m === mo); if (x) x.v += +c.v || 0; }));
+  const mx = Math.max(1, ...months.map(z => z.v)), ytd = months.filter(z => z.y === cy).reduce((s, z) => s + z.v, 0);
+  const bars = `<div class="db-col">${months.map(z => `<div title="${MONTHS_L[z.m]} ${z.y}: ${money(z.v)}"><i style="height:${z.v / mx * 100}%"></i><span>${MONTHS[z.m]}</span></div>`).join('')}</div>`;
+  const stgT = {}; BGROUPS.filter(g => g[0] !== 'del').forEach(g => stgT[g[0]] = PF.reduce((s, o) => s + (o.stg[g[0]] || 0), 0));
+  const stgTot = Object.values(stgT).reduce((s, v) => s + v, 0), SC = { ini: '#94a3b8', eje: '#3b82f6', rev: '#f59e0b', cie: '#10b981' };
+  const stack = stgTot ? `<div class="db-stack">${BGROUPS.filter(g => stgT[g[0]]).map(g => `<i style="width:${stgT[g[0]] / stgTot * 100}%;background:${SC[g[0]]}" title="${g[1]}: ${money(stgT[g[0]])}"></i>`).join('')}</div>
+    <div class="db-leg">${BGROUPS.filter(g => g[0] !== 'del').map(g => `<span><i style="background:${SC[g[0]]}"></i>${g[1]} <b>${money(stgT[g[0]])}</b> <small>${stgTot ? Math.round(stgT[g[0]] / stgTot * 100) : 0}%</small></span>`).join('')}</div>` : '<div class="empty">Registre presupuestos (BAC) en las tareas para ver la cartera por etapa.</div>';
+  const top = PF.slice().sort((x, y) => y.fac - x.fac);
+  return `<div class="kpis">
+      ${dK('Proyectos activos', `${act.length} <small>/ ${PF.length}</small>`, `${risk} en riesgo · ${obs} en observación`, risk ? 'var(--crit)' : '')}
+      ${dK('Cartera (BAC)', money(bac), 'presupuesto total de costos')}
+      ${dK('Facturación acumulada', money(fac), `${money(ytd)} en ${cy}`)}
+      ${dK('Costo real (AC)', money(ac), `${bac ? Math.round(ac / bac * 100) : 0}% del BAC ejecutado`)}
+      ${dK('Resultado', money(res), mg == null ? 'facturación − AC' : `margen ${dPct(mg)} sobre facturación`, cVar(res))}
+      ${dK('CPI cartera', fIdx(cpi), cpi == null ? 'sin costo real' : cpi < 1 ? 'eficiencia en costos baja' : 'eficiente en costos', cIdx(cpi))}
+      ${dK('SPI cartera', fIdx(spi), spi == null ? 'sin valor planificado' : spi < 1 ? 'avance por debajo del plan' : 'según o mejor que el plan', cIdx(spi))}
+      ${dK('Capacidad ocupada', pctCap(cap.pe) == null ? '—' : pctCap(cap.pe) + '%', `personal ${cap.pe.busy}/${cap.pe.tot} · equipos ${cap.eq.busy}/${cap.eq.tot}${cap.pe.over ? ` · ${cap.pe.over} sobreasignados` : ''}`, cap.pe.over ? 'var(--crit)' : '')}
+    </div>
+    <div class="db-grid">
+      ${dCard('Salud de la cartera <small>clic en un proyecto para ver su tablero estratégico</small>', `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th></th><th>Proyecto</th><th>Avance real / prog.</th><th class="num">SPI</th><th class="num">CPI</th><th class="num">BAC</th><th class="num">Facturación</th><th class="num">Resultado</th><th>Fin previsto</th><th class="num">Atrasadas</th></tr></thead><tbody>
+        ${PF.map(o => `<tr data-dprj="${o.id}" class="db-link"><td>${dLight(o.h)}</td><td><b>${esc(o.name)}</b></td><td style="min-width:170px">${dPR('', o.plan, o.prog)}</td><td class="num" style="color:${cIdx(o.spi)}">${fIdx(o.spi)}</td><td class="num" style="color:${cIdx(o.cpi)}">${fIdx(o.cpi)}</td>
+          <td class="num">${money(o.bac)}</td><td class="num">${money(o.fac)}</td><td class="num" style="color:${cVar(o.res)}">${o.fac || o.ac ? money(o.res) : '—'}</td><td>${o.fin ? fmtL(o.fin) : 'Terminado'}${o.varE ? ` <small style="color:${o.varE > 0 ? 'var(--crit)' : '#059669'}">${o.varE > 0 ? '+' : ''}${o.varE} d LB</small>` : ''}</td><td class="num" style="color:${o.late ? 'var(--crit)' : ''}">${o.late}</td></tr>`).join('')}
+      </tbody></table></div><div class="db-leg">${dLight('g')}En control ${dLight('a')}En observación ${dLight('r')}En riesgo (SPI o CPI &lt; 0,90 o pérdida) ${dLight('x')}Terminado</div>`, 'w2')}
+      ${dCard('Facturación mensual · últimos 12 meses', bars)}
+      ${dCard('Facturación vs. costo real por proyecto', top.some(o => o.fac || o.ac) ? `<div class="db-dual">${top.map(o => { const m2 = Math.max(1, ...top.map(z => Math.max(z.fac, z.ac)));
+        return `<div class="db-hr" data-dprj="${o.id}"><span title="${esc(o.name)}">${esc(o.name)}</span><div><div class="db-tr"><i style="width:${o.fac / m2 * 100}%;background:#10b981"></i></div><div class="db-tr"><i style="width:${o.ac / m2 * 100}%;background:#f97316"></i></div></div><b style="color:${cVar(o.res)}">${money(o.res)}</b></div>`; }).join('')}</div>
+        <div class="db-leg"><span><i style="background:#10b981"></i>Facturación</span><span><i style="background:#f97316"></i>Costo real (AC)</span><span>Cifra: resultado</span></div>` : '<div class="empty">Sin facturación ni costos registrados</div>')}
+      ${dCard('Cartera por etapa (BAC según estado de las tareas)', stack)}
+      ${dCard('Avance por proyecto', dHB(PF.map(o => ({ l: o.name, v: Math.round(o.prog), c: o.col, attr: `data-dprj="${o.id}"` })), v => v + '%'))}
+    </div>`;
+}
+
+/* --- Estratégico: desempeño y pronóstico del proyecto --- */
+function dbEst(cut) {
+  const o = dProj(cut), X = evmIdx(o), eac = o.cpi ? o.bac / o.cpi : o.bac, etc = Math.max(0, eac - o.ac), vac = o.bac - eac;
+  const tcpi = o.bac - o.ac > 0 ? (o.bac - o.ev) / (o.bac - o.ac) : null, tdy = cut;
+  // curva de valor planificado con EV y AC al corte
+  let evm;
+  if (o.bac > 0) {
+    const a = o.a, b = Math.max(o.b, cut), pts = [], st = Math.max(1, Math.round((b - a) / 120));
+    for (let d = a - 1; d <= b; d += st) pts.push(d); if (pts[pts.length - 1] !== b) pts.push(b);
+    const pvAt = d => o.roots.reduce((s, t) => s + costTot(t.id, d).pv, 0), ser = pts.map(d => [d, pvAt(d)]);
+    const top = Math.max(o.bac, eac, o.ac) * 1.08, L0 = 70, Rr = 20, Tp = 14, B = 30, w = 1000 - L0 - Rr, h = 280 - Tp - B;
+    const Xd = d => L0 + (d - a + 1) / Math.max(1, b - a + 1) * w, Y = v => Tp + h - v / top * h;
+    let g = ''; for (let i = 0; i <= 4; i++) { const v = top / 4 * i; g += `<line x1="${L0}" x2="${L0 + w}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text x="${L0 - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="10" style="fill:var(--muted)">${(P.currency || '$')} ${Math.round(v / 1e6 * 10) / 10 >= 0.1 ? (Math.round(v / 1e6 * 10) / 10).toLocaleString('es-CO') + ' M' : Math.round(v).toLocaleString('es-CO')}</text>`; }
+    for (let d = a, i = 0; d <= b; d = unitNext(d, 'month'), i++) { const [y, mo] = ymd(d); if (d > a && i % Math.max(1, Math.ceil((b - a) / 360)) === 0) g += `<text x="${Xd(d) + 2}" y="${Tp + h + 16}" font-size="10" style="fill:var(--muted)">${MONTHS[mo]} ${String(y).slice(2)}</text>`; }
+    const cx = Xd(Math.min(cut, b));
+    evm = `<svg viewBox="0 0 1000 280" style="width:100%;height:auto;display:block">${g}
+      <line x1="${L0}" x2="${L0 + w}" y1="${Y(o.bac)}" y2="${Y(o.bac)}" stroke="#64748b" stroke-dasharray="6 4"/><text x="${L0 + 4}" y="${Y(o.bac) - 4}" font-size="11" fill="#64748b">BAC ${money(o.bac)}</text>
+      ${Math.abs(eac - o.bac) > 0.5 ? `<line x1="${L0}" x2="${L0 + w}" y1="${Y(eac)}" y2="${Y(eac)}" stroke="${eac > o.bac ? '#e11d48' : '#059669'}" stroke-dasharray="2 3"/><text x="${L0 + w - 4}" y="${Y(eac) - 4}" text-anchor="end" font-size="11" fill="${eac > o.bac ? '#e11d48' : '#059669'}">EAC ${money(eac)}</text>` : ''}
+      <path d="M${ser.map(([d, v]) => `${Xd(d).toFixed(1)} ${Y(v).toFixed(1)}`).join('L')}" fill="none" stroke="#0d9488" stroke-width="2.5"/>
+      <line x1="${cx}" x2="${cx}" y1="${Tp}" y2="${Tp + h}" stroke="#f97316" stroke-dasharray="4 3"/>
+      <circle cx="${cx}" cy="${Y(o.pv)}" r="5" fill="#0d9488"/><circle cx="${cx}" cy="${Y(o.ev)}" r="6" fill="#3b82f6"/><circle cx="${cx}" cy="${Y(o.ac)}" r="6" fill="#f97316" stroke="#fff" stroke-width="1.5"/></svg>
+      <div class="db-leg"><span><i style="background:#0d9488"></i>PV planificado ${money(o.pv)}</span><span><i style="background:#3b82f6"></i>EV ganado ${money(o.ev)}</span><span><i style="background:#f97316"></i>AC real ${money(o.ac)}</span><span>Corte ${fmtL(cut)}</span></div>`;
+  } else evm = '<div class="empty">Registre el presupuesto (BAC) por categoría en las tareas para ver el valor ganado y el pronóstico.</div>';
+  // fases: programado vs real
+  const ph = o.roots.map(t => { const r = R[t.id], lv = []; const walk = x => { const rx = R[x]; if (rx.kids.length) rx.kids.forEach(walk); else lv.push(rx.t); }; walk(t.id);
+    const W = lv.reduce((s, x) => s + R[x.id].w, 0), pl = W ? lv.reduce((s, x) => s + R[x.id].w * planFrac(x, cut), 0) / W * 100 : 0;
+    return dPR(`${r.wbs} ${t.name}`, pl, t.progress, `${fmtD(startDay(r))} – ${fmtD(endDay(r))}`, `data-id="${t.id}"`); }).join('');
+  // costos por categoría
+  const cat = {}; COSTC.forEach(([c]) => cat[c] = { bac: 0, ac: 0 }); o.roots.forEach(t => { const k = costTot(t.id, cut); COSTC.forEach(([c]) => { cat[c].bac += k.cat[c].bac; cat[c].ac += k.cat[c].ac; }); });
+  const cm = Math.max(1, ...COSTC.map(([c]) => Math.max(cat[c].bac, cat[c].ac)));
+  const cats = COSTC.some(([c]) => cat[c].bac || cat[c].ac) ? `<div class="db-dual">${COSTC.map(([c, l, col]) => `<div class="db-hr"><span><i class="cdot" style="background:${col}"></i>${l}</span><div><div class="db-tr"><i style="width:${cat[c].bac / cm * 100}%;background:${col};opacity:.45"></i></div><div class="db-tr"><i style="width:${cat[c].ac / cm * 100}%;background:${cat[c].ac > cat[c].bac ? 'var(--crit)' : col}"></i></div></div><b>${cat[c].bac ? Math.round(cat[c].ac / cat[c].bac * 100) + '%' : '—'}</b></div>`).join('')}</div>
+    <div class="db-leg"><span><i style="background:#94a3b8;opacity:.5"></i>BAC</span><span><i style="background:#64748b"></i>AC</span><span>Cifra: % del BAC gastado</span></div>` : '<div class="empty">Sin costos registrados</div>';
+  // hitos
+  const ms = o.live.filter(t => t.milestone).sort((x, y) => R[x.id].es - R[y.id].es);
+  const hit = ms.length ? `<div class="db-ms">${ms.map(t => { const d = startDay(R[t.id]), ok = t.progress >= 100, bl = P.baseline && P.baseline.tasks[t.id], vv = bl ? wi(d) - wi(bl.s) : 0;
+    return `<div data-id="${t.id}" class="${ok ? 'ok' : d < tdy ? 'late' : ''}"><b>◆</b><span>${esc(t.name)}</span><small>${fmtL(d)}${vv ? ` · <em style="color:${vv > 0 ? 'var(--crit)' : '#059669'}">${vv > 0 ? '+' : ''}${vv} d LB</em>` : ''}</small><span class="tag" style="${ok ? 'background:#d1fae5;color:#065f46' : d < tdy ? 'background:#ffe4e6;color:#be123c' : 'background:#e0f2fe;color:#075985'}">${ok ? 'Cumplido' : d < tdy ? 'Vencido' : `En ${wi(d) - wi(tdy)} d háb.`}</span></div>`; }).join('')}</div>` : '<div class="empty">Sin hitos definidos</div>';
+  // riesgos
+  const delayed = P.baseline ? o.live.filter(t => { const x = P.baseline.tasks[t.id]; return x && wi(endDay(R[t.id])) > wi(x.e); }).length : null;
+  let over = 0; try { const G = gOcc(); o.live.forEach(t => { if (!t.rec) return; const days = rcTaskDays(t); ['eq', 'pe'].forEach(kind => (t.rec[kind] || []).forEach(x => { if (rcBusy(kind, x.c, days, rcShs(x.s), null, 0).length) over++; })); }); } catch (e) { over = 0; }
+  const rk = (l, v, s, bad) => `<div class="db-rk ${bad ? 'bad' : ''}"><b>${v}</b><span>${l}</span><small>${s}</small></div>`;
+  const risks = `<div class="db-rks">${rk('Tareas atrasadas', o.late.length, 'fin vencido sin terminar', o.late.length)}${rk('Críticas pendientes', o.crit.length, 'sin holgura', o.crit.length > 0 && o.spi != null && o.spi < 1)}
+    ${rk('Retrasadas vs. LB', delayed == null ? '—' : delayed, delayed == null ? 'sin línea base' : 'fin posterior a la LB', delayed)}${rk('Asignaciones en conflicto', over, 'recursos sobreasignados', over)}</div>
+    ${o.crit.length ? `<table class="tbl db-t"><thead><tr><th>Ruta crítica pendiente</th><th>Fin</th><th class="num">Avance</th></tr></thead><tbody>${o.crit.sort((x, y) => R[x.id].es - R[y.id].es).slice(0, 8).map(t => `<tr data-id="${t.id}" class="db-link"><td>${R[t.id].wbs} ${esc(t.name)}</td><td>${fmtD(endDay(R[t.id]))}</td><td class="num">${t.progress}%</td></tr>`).join('')}</tbody></table>` : ''}`;
+  const C = dashCtx();
+  return `<div class="kpis">
+      ${dK('Avance real', dPct(o.prog), `programado ${dPct(o.plan)}`, o.prog + 2 < o.plan ? 'var(--crit)' : '#059669')}
+      ${dK('Fin programado', fmtL(o.b), o.varE == null ? 'sin línea base' : `${o.varE > 0 ? '+' : ''}${o.varE} d háb. vs. línea base`, o.varE > 0 ? 'var(--crit)' : '')}
+      ${dK('Fin proyectado', o.fin ? fmtL(o.fin) : 'Terminado', 'según ritmo de avance (SPI físico)', o.fin && o.fin > o.b ? 'var(--crit)' : '#059669')}
+      ${dK('SPI / CPI', `${fIdx(o.spi)} / ${fIdx(o.cpi)}`, 'cronograma / costos', (o.spi != null && o.spi < 1) || (o.cpi != null && o.cpi < 1) ? 'var(--crit)' : '#059669')}
+      ${dK('EAC · costo estimado final', money(eac), `BAC ${money(o.bac)} / CPI`)}
+      ${dK('VAC = BAC − EAC', money(vac), vac < -0.5 ? 'sobrecosto proyectado' : 'dentro del presupuesto', cVar(vac))}
+      ${dK('ETC · por gastar', money(etc), 'EAC − AC')}
+      ${dK('TCPI', fIdx(tcpi), tcpi == null ? '' : tcpi > 1.1 ? 'eficiencia requerida difícil de lograr' : 'eficiencia requerida para cumplir BAC', tcpi != null && tcpi > 1.1 ? 'var(--crit)' : '')}
+      ${dK('Resultado', money(o.res), `facturación ${money(o.fac)} − AC`, cVar(o.res))}
+    </div>
+    <div class="db-grid">
+      ${dCard('Valor ganado y pronóstico de costo', evm, 'w2')}
+      ${dCard('Avance por fase <small>real vs. programado al corte</small>', ph || '<div class="empty">Sin fases</div>')}
+      ${dCard('Ejecución presupuestal por categoría', cats)}
+      ${dCard('Hitos', hit)}
+      ${dCard('Riesgos y ruta crítica', risks)}
+      ${C.leaves.length ? dCard('Curva S física (cantidades)', dwSCurve(C).replace(/^<h3>[^<]*<\/h3>/, ''), 'w2') : ''}
+    </div>`;
+}
+
+/* --- Operativo: ejecución diaria y semanal --- */
+function dbOpe(cut) {
+  const o = dProj(cut), d0 = cut, d7 = cut + 7, d14 = cut + 14, lv = o.live.filter(t => !t.milestone);
+  const run = lv.filter(t => startDay(R[t.id]) <= d0 && endDay(R[t.id]) >= d0 && t.progress < 100);
+  const starts = lv.filter(t => startDay(R[t.id]) > d0 && startDay(R[t.id]) <= d7);
+  const ends = lv.filter(t => endDay(R[t.id]) >= d0 && endDay(R[t.id]) <= d7 && t.progress < 100);
+  const msn = o.live.filter(t => t.milestone && t.progress < 100 && startDay(R[t.id]) >= d0 && startDay(R[t.id]) <= d14);
+  const logs = []; o.leaves.forEach(t => (t.log || []).forEach(x => { if (x.d <= d0 && x.d > d0 - 7) logs.push({ t, d: x.d, q: +x.q }); })); logs.sort((x, y) => y.d - x.d);
+  // recursos en campo hoy (este proyecto)
+  const rec = []; run.concat(lv.filter(t => t.progress >= 100 && startDay(R[t.id]) <= d0 && endDay(R[t.id]) >= d0)).forEach(t => { if (!t.rec || !CAL.isWork(d0)) return;
+    ['pe', 'eq'].forEach(kind => (t.rec[kind] || []).forEach(x => { const it = catFind(kind, x.c); rec.push({ kind, c: x.c, n: it ? it.n : x.n, s: x.s, f: kind === 'pe' ? rcF(x) : null, t }); })); });
+  const nPe = new Set(rec.filter(r => r.kind === 'pe').map(r => r.c)).size, nEq = new Set(rec.filter(r => r.kind === 'eq').map(r => r.c)).size;
+  const resC = t => t.rec ? ['pe', 'eq'].flatMap(k => (t.rec[k] || []).map(x => `<code class="db-c">${esc(x.c)}</code>`)).join(' ') : '';
+  const stc = s => { const S = STATUS.find(x => x[0] === s) || STATUS[2]; return `<span class="tag" style="background:${S[2]}22;color:${S[2]}">${esc(S[1])}</span>`; };
+  // agenda de 14 días
+  const ag = lv.filter(t => t.progress < 100 && startDay(R[t.id]) <= d14 && endDay(R[t.id]) >= d0 - 0).sort((x, y) => startDay(R[x.id]) - startDay(R[y.id]));
+  const lateDays = t => wi(cut) - wi(endDay(R[t.id]) + 1) + 1;
+  const agenda = ag.length ? `<div class="wl-wrap" style="max-height:340px"><table class="tbl db-t"><thead><tr><th>Tarea</th><th>Inicio</th><th>Fin</th><th class="num">Avance</th><th>Estado</th><th>Recursos</th></tr></thead><tbody>${ag.map(t => { const r = R[t.id], now = startDay(r) <= d0;
+    return `<tr data-id="${t.id}" class="db-link"><td>${now ? '<i class="db-dot"></i>' : ''}${r.wbs} ${esc(t.name)}</td><td>${fmtD(startDay(r))}</td><td style="${endDay(r) <= d7 ? 'font-weight:600' : ''}">${fmtD(endDay(r))}</td><td class="num">${t.progress}%</td><td>${stc(t.status)}</td><td>${resC(t)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">Nada programado en los próximos 14 días</div>';
+  const late = o.late.slice().sort((x, y) => endDay(R[x.id]) - endDay(R[y.id]));
+  const lateT = late.length ? `<table class="tbl db-t"><thead><tr><th>Tarea</th><th>Fin previsto</th><th class="num">Días háb. de atraso</th><th class="num">Avance</th></tr></thead><tbody>${late.slice(0, 12).map(t => `<tr data-id="${t.id}" class="db-link"><td>${R[t.id].wbs} ${esc(t.name)}</td><td>${fmtD(endDay(R[t.id]))}</td><td class="num" style="color:var(--crit);font-weight:600">${lateDays(t)}</td><td class="num">${t.progress}%</td></tr>`).join('')}</tbody></table>` : '<div class="empty" style="color:#059669">Sin tareas atrasadas</div>';
+  const recT = rec.length ? `<table class="tbl db-t"><thead><tr><th>Código</th><th>Nombre</th><th>Turno</th><th class="num">Dedic.</th><th>Tarea</th></tr></thead><tbody>${rec.map(r => `<tr data-id="${r.t.id}" class="db-link"><td><code class="db-c" style="--c:${rcKind(r.kind, r.c.slice(0, 3))[2]}">${esc(r.c)}</code></td><td>${esc(r.n || '')}</td><td>${rcShL(r.s)[1]}</td><td class="num">${r.f == null ? '' : r.f + '%'}</td><td>${R[r.t.id].wbs} ${esc(r.t.name)}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">${CAL.isWork(d0) ? 'Sin recursos asignados a tareas en curso' : 'Día no laborable'}</div>`;
+  const stCnt = STATUS.map(([k, l, c]) => ({ l, v: o.leaves.filter(t => t.status === k).length, c })).filter(x => x.v);
+  const logT = logs.length ? `<table class="tbl db-t"><thead><tr><th>Fecha</th><th>Tarea</th><th class="num">Cantidad</th></tr></thead><tbody>${logs.slice(0, 12).map(x => `<tr data-id="${x.t.id}" class="db-link"><td>${fmtD(x.d)}</td><td>${R[x.t.id].wbs} ${esc(x.t.name)}</td><td class="num">${fmtQ(x.q)} ${esc(x.t.unit || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin registros de ejecución en los últimos 7 días</div>';
+  const C = dashCtx();
+  return `<div class="kpis">
+      ${dK('En ejecución hoy', run.length, fmtL(d0))}
+      ${dK('Inician en 7 días', starts.length, 'próxima semana')}
+      ${dK('Terminan en 7 días', ends.length, 'sin terminar aún', ends.length ? '#f97316' : '')}
+      ${dK('Atrasadas', o.late.length, 'fin vencido sin terminar', o.late.length ? 'var(--crit)' : '#059669')}
+      ${dK('Personal en campo', nPe, 'hoy, en este proyecto')}
+      ${dK('Equipos en campo', nEq, 'hoy, en este proyecto')}
+      ${dK('Hitos en 14 días', msn.length, msn.length ? msn.map(t => t.name).slice(0, 2).join(' · ') : 'ninguno próximo')}
+      ${dK('Registros en 7 días', logs.length, 'cantidades ejecutadas reportadas')}
+    </div>
+    <div class="db-grid">
+      ${dCard('Agenda de los próximos 14 días <small>● en curso · fin en negrita si vence esta semana</small>', agenda, 'w2')}
+      ${dCard('Tareas atrasadas', lateT)}
+      ${dCard('Recursos en campo hoy', recT)}
+      ${dCard('Tareas por estado', dHB(stCnt))}
+      ${dCard('Registro de ejecución · últimos 7 días', logT)}
+    </div>
+    <h3>Avance físico (cantidades) <small style="color:var(--muted);font-weight:400">${C.leaves.length} tareas con cantidad programada</small></h3>
+    ${C.leaves.length ? [dwKpis, dwPeriods, dwYield].map(f => f(C)).join('') : '<div class="empty">Ninguna tarea tiene cantidad programada. Defínala en la columna "Cant. prog." del Gantt o en el panel de detalles de la tarea.</div>'}`;
+}
+
 function dwKpis(C) {
   const t = C.tdy, p = C.plan(t), e = C.real(t), bb = C.base ? C.base(t) : null, spi = p > 0 ? e / p : null;
   const a = C.a0, b = C.b0, durW = wi(b + 1) - wi(a);
@@ -1449,22 +1657,6 @@ function costCSV() {
   lines.push([], ['Ingresos · cobros'], ['EDT', 'Tarea', 'Fase', 'Fecha de cobro', 'Valor cobrado'], ...cbl, [], ['Facturación total', n(k.fac)], ['AC total', n(k.ac)], ['Resultado (facturación − AC)', n(k.fac - k.ac)]);
   download(fname('csv').replace(/\.csv$/, ' - costos EVM.csv'), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
-function dwEvm() {
-  const roots = T().filter(t => !t.parent), cut = cutDay(), tot = { bac: 0, pv: 0, ev: 0, ac: 0, fac: 0, res: 0 };
-  roots.forEach(t => { const k = costTot(t.id, cut); for (const f in tot) tot[f] += k[f]; });
-  if (!tot.bac && !tot.fac && !tot.ac) return `<h3>Valor ganado (costos)</h3><div class="empty" style="background:var(--panel);border:1px solid var(--line);border-radius:12px">Registre el costo total (BAC) y el costo real (AC) por categoría en las tareas para calcular CV, SV, CPI y SPI.</div>`;
-  const X = evmIdx(tot), k = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
-  return `<h3>Valor ganado (costos) · corte ${fmtL(cut)}</h3><div class="kpis">
-    ${k('PV · planificado', money(tot.pv), `de ${money(tot.bac)} (BAC)`)}${k('EV · ganado', money(tot.ev), '')}${k('AC · costo real', money(tot.ac), '')}
-    ${k('CV = EV − AC', money(X.cv), X.cv < -0.5 ? 'Negativo: sobrecosto' : 'Cero o positivo: dentro o por debajo del presupuesto', cVar(X.cv))}
-    ${k('SV = EV − PV', money(X.sv), X.sv < -0.5 ? 'Negativo: retraso frente al plan' : 'Cero o positivo: a tiempo o adelantado', cVar(X.sv))}
-    ${k('CPI = EV / AC', fIdx(X.cpi), X.cpi == null ? 'sin costo real registrado' : X.cpi < 1 ? 'Menor a 1,0: ineficiencia en costos' : 'Mayor o igual a 1,0: eficiente', cIdx(X.cpi))}
-    ${k('SPI = EV / PV', fIdx(X.spi), X.spi == null ? 'sin valor planificado' : X.spi < 1 ? 'Menor a 1,0: avance más lento de lo previsto' : 'Mayor o igual a 1,0: según o mejor que el plan', cIdx(X.spi))}
-    ${k('Facturación', money(tot.fac), 'suma de cobros registrados')}
-    ${k('Resultado = Facturación − AC', money(tot.res), tot.res < -0.5 ? 'Negativo: pérdida en la ejecución' : 'Cero o positivo: ganancia o equilibrio', cVar(tot.res))}
-  </div>`;
-}
-
 /* ---------- proyectos y configuración ---------- */
 function projectsMenu(btn) {
   openMenu(btn, `<div class="mh">Proyectos</div><button data-m="all" style="${ALL() ? 'font-weight:700;background:var(--sel)' : ''}">Todos los proyectos (consolidado)</button>${DB.projects.map(p => `<button data-m="open:${p.id}" style="${p.id === P.id ? 'font-weight:700;background:var(--sel)' : ''}">${esc(p.name)}</button>`).join('')}
