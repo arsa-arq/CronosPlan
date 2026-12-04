@@ -1770,36 +1770,41 @@ function catUses(kind, c) { let n = 0; DB.projects.forEach(p => p.tasks.forEach(
 // --- ocupación de todos los proyectos (caché; se invalida en cada guardado) ---
 let GOCC = null, GVER = 0;
 function rcTaskDays(t) { const r = R[t.id]; if (!r) return []; const a = startDay(r), b = endDay(r), out = []; for (let d = a; d <= b; d++) if (CAL.isWork(d) || (t.milestone && d === a)) out.push(d); return out; }
+const rcF = x => Math.min(100, Math.max(5, Math.round(+x.f || 100))); // dedicación % del personal clave (sin dato = 100 %)
+const rcSum = v => v.reduce((a, e) => a + (e.f ?? 100), 0);
 function gOcc() {
   if (GOCC && GOCC.v === GVER) return GOCC;
   const cur = P, M = {}, prj = {};
   DB.projects.forEach((q, qi) => { P = q; buildCal(); compute(); prj[q.id] = { id: q.id, name: q.name, col: RCOLORS[qi % RCOLORS.length] };
     for (const t of q.tasks) { if (!t.rec || R[t.id].kids.length) continue; const days = rcTaskDays(t), w = R[t.id].wbs;
       ['eq', 'pe'].forEach(kind => (t.rec[kind] || []).forEach(x => { const o = M[rcKey(kind, x.c)] = M[rcKey(kind, x.c)] || {};
-        days.forEach(d => rcShs(x.s).forEach(s => (o[d + s] = o[d + s] || []).push({ p: q.id, t: t.id, w, n: t.name, col: t.color })));
+        days.forEach(d => rcShs(x.s).forEach(s => (o[d + s] = o[d + s] || []).push({ p: q.id, t: t.id, w, n: t.name, col: t.color, f: kind === 'pe' ? rcF(x) : 100 })));
       })); } });
   P = cur; if (P) { buildCal(); compute(); }
   return GOCC = { v: GVER, M, prj };
 }
-function rcBusy(kind, c, days, shs, self) { // [[día, asignaciones]] en que el recurso ya está ocupado fuera de 'self'
+function rcBusy(kind, c, days, shs, self, add) { // [[día, asignaciones, carga %]]: sin 'add', días con carga; con 'add', días en que carga + add supera 100 %
   const o = gOcc().M[rcKey(kind, c)] || {}, hit = [];
-  days.forEach(d => { const v = shs.flatMap(s => o[d + s] || []).filter(e => !(self && e.p === self.p && e.t === self.t)); if (v.length) hit.push([d, v]); });
+  days.forEach(d => { const per = shs.map(s => (o[d + s] || []).filter(e => !(self && e.p === self.p && e.t === self.t))), ld = Math.max(0, ...per.map(rcSum));
+    if (add == null ? ld > 0 : ld + add > 100) hit.push([d, per.flat(), ld]); });
   return hit;
 }
-const rcBusyTxt = (hit, G) => hit.slice(0, 12).map(([d, v]) => `${fmtD(d)}: ` + [...new Set(v.map(e => `${G.prj[e.p] ? G.prj[e.p].name : ''} › ${e.w} ${e.n}`))].join(' · ')).join('\n') + (hit.length > 12 ? `\n… y ${hit.length - 12} días más` : '');
+const rcBusyTxt = (hit, G) => hit.slice(0, 12).map(([d, v, ld]) => `${fmtD(d)} (${ld}%): ` + [...new Set(v.map(e => `${G.prj[e.p] ? G.prj[e.p].name : ''} › ${e.w} ${e.n}${e.f < 100 ? ` (${e.f}%)` : ''}`))].join(' · ')).join('\n') + (hit.length > 12 ? `\n… y ${hit.length - 12} días más` : '');
+const rcPctIn = (attr, v) => `<div class="rcpct" title="Dedicación a esta tarea (% de la jornada del turno)"><input class="in" type="number" min="5" max="100" step="5" ${attr} value="${v}"><i>%</i></div>`;
 const rcShSel = (attr, v) => `<select class="in rcsh" ${attr} title="Turno">${RC_SH.map(([k, l, h]) => `<option value="${k}" ${v === k ? 'selected' : ''} title="${h}">${l}</option>`).join('')}</select>`;
 function rcRow(t, kind, x, i, days) {
-  const [, l, col] = rcKind(kind, x.a), G = gOcc(), hit = rcBusy(kind, x.c, days, rcShs(x.s), { p: P.id, t: t.id });
+  const [, l, col] = rcKind(kind, x.a), G = gOcc(), PE = kind === 'pe', hit = rcBusy(kind, x.c, days, rcShs(x.s), { p: P.id, t: t.id }, PE ? rcF(x) : 100);
   const it = catFind(kind, x.c), nm = it ? it.n : x.n;
-  return `<div class="rcr"><code style="--c:${col}" title="${kind === 'eq' ? 'Equipo · ' : 'Categoría · '}${l}">${esc(x.c)}</code><span class="rcnm" title="${esc(nm || '')}${it && it.d ? ' · ' + esc(it.d) : ''}"><span class="rcnt">${esc(nm || '(sin nombre)')}</span>${hit.length ? `<b class="rcbad" title="${esc('Cruce con otras asignaciones en el mismo turno:\n' + rcBusyTxt(hit, G))}">⚠ ${hit.length} d</b>` : ''}${it && it.off ? '<b class="rcbad off">inactivo</b>' : ''}</span>${rcShSel(`data-rcs="${kind}|${i}"`, x.s)}<button class="x" data-rcx="${kind}|${i}" title="Quitar">✕</button></div>`;
+  return `<div class="rcr${PE ? ' pe' : ''}"><code style="--c:${col}" title="${kind === 'eq' ? 'Equipo · ' : 'Categoría · '}${l}">${esc(x.c)}</code><span class="rcnm" title="${esc(nm || '')}${it && it.d ? ' · ' + esc(it.d) : ''}"><span class="rcnt">${esc(nm || '(sin nombre)')}</span>${hit.length ? `<b class="rcbad" title="${esc((PE ? 'Sobreasignación: la dedicación total supera 100 % en el mismo turno:\n' : 'Cruce con otras asignaciones en el mismo turno:\n') + rcBusyTxt(hit, G))}">⚠ ${hit.length} d</b>` : ''}${it && it.off ? '<b class="rcbad off">inactivo</b>' : ''}</span>${PE ? rcPctIn(`data-rcf="${i}"`, rcF(x)) : ''}${rcShSel(`data-rcs="${kind}|${i}"`, x.s)}<button class="x" data-rcx="${kind}|${i}" title="Quitar">✕</button></div>`;
 }
 function rcPick(t, kind, a, days) { // selector de recursos del catálogo con su disponibilidad en los días de la tarea
   const G = gOcc(), have = new Set(((t.rec || {})[kind] || []).map(x => x.c));
   const its = catDB()[kind].filter(x => !x.off && !have.has(x.c) && (!a || x.a === a));
-  const opt = x => { const hit = rcBusy(kind, x.c, days, ['D', 'N'], { p: P.id, t: t.id });
-    return `<option value="${esc(x.c)}" title="${esc(hit.length ? rcBusyTxt(hit, G) : 'Libre en todos los días de la tarea')}">${esc(x.c)} · ${esc(x.n || '')} ${hit.length ? `— ocupado ${hit.length}/${days.length} d` : '— disponible'}</option>`; };
+  const opt = x => { const hit = rcBusy(kind, x.c, days, ['D', 'N'], { p: P.id, t: t.id }), mx = Math.max(0, ...hit.map(h => h[2]));
+    const lab = !hit.length ? '— disponible' + (kind === 'pe' ? ' 100%' : '') : kind === 'pe' ? (mx >= 100 ? `— sin disponibilidad (${mx}% asignado)` : `— disponible ${100 - mx}%`) : `— ocupado ${hit.length}/${days.length} d`;
+    return `<option value="${esc(x.c)}" data-free="${Math.max(0, 100 - mx)}" title="${esc(hit.length ? rcBusyTxt(hit, G) : 'Libre en todos los días de la tarea')}">${esc(x.c)} · ${esc(x.n || '')} ${lab}</option>`; };
   const body = a ? its.map(opt).join('') : RC_PE.map(([k, l]) => { const g = its.filter(x => x.a === k); return g.length ? `<optgroup label="${k} · ${l}">${g.map(opt).join('')}</optgroup>` : ''; }).join('');
-  return `<div class="rcr rcnew" data-rck="${kind}"><select class="in rcpick" data-rq="c"><option value="">${its.length ? 'Elegir del catálogo…' : 'Sin recursos disponibles en el catálogo'}</option>${body}</select>${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Asignar">+</button></div>`;
+  return `<div class="rcr rcnew${kind === 'pe' ? ' pe' : ''}" data-rck="${kind}"><select class="in rcpick" data-rq="c"><option value="">${its.length ? 'Elegir del catálogo…' : 'Sin recursos disponibles en el catálogo'}</option>${body}</select>${kind === 'pe' ? rcPctIn('data-rq="f"', 100) : ''}${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Asignar">+</button></div>`;
 }
 function rcSec(t, r) {
   if (r.kids.length) { // fase: resumen de los recursos de sus tareas
@@ -1815,7 +1820,7 @@ function rcSec(t, r) {
   const pe = `<div class="rcg"><div class="rcg-h"><i style="background:#334155"></i>Personal clave<small>ING · INS · OPE</small><span class="grow"></span><small>${(rc.pe || []).length || ''}</small></div>
     ${(rc.pe || []).map((x, i) => rcRow(t, 'pe', x, i, days)).join('')}${rcPick(t, 'pe', '', days)}</div>`;
   return `<div class="fld"><label>Equipos</label>${eq}</div><div class="fld"><label>Personal clave</label>${pe}</div>
-    <p style="color:var(--muted);font-size:11.5px;margin:0 0 10px">Se asignan desde el catálogo de <b>Configuración</b> (<a href="#" data-rcview="cfgpe">Personal</a> · <a href="#" data-rcview="cfgeq">Equipos</a>), compartido por todos los proyectos. ⚠ = cruce con otra tarea o proyecto en el mismo turno. Turnos: Día 06:00–18:00 · Noche 18:00–06:00.</p>`;
+    <p style="color:var(--muted);font-size:11.5px;margin:0 0 10px">Se asignan desde el catálogo de <b>Configuración</b> (<a href="#" data-rcview="cfgpe">Personal</a> · <a href="#" data-rcview="cfgeq">Equipos</a>), compartido por todos los proyectos. Dedicación: % de la jornada del turno que la persona dedica a la tarea (puede repartirse entre varios proyectos). ⚠ = cruce o sobreasignación (más de 100 % en el mismo turno). Turnos: Día 06:00–18:00 · Noche 18:00–06:00.</p>`;
 }
 function onRecDrawer(e, t) { // devuelve true si atendió el evento
   const el = e.target;
@@ -1825,14 +1830,16 @@ function onRecDrawer(e, t) { // devuelve true si atendió el evento
     if (el.closest('[data-rcadd]')) {
       const row = el.closest('.rcnew'), kind = row.dataset.rck, c = $('[data-rq="c"]', row).value, s = $('[data-rq="s"]', row).value, it = catFind(kind, c);
       if (!it) { toast('Elija un recurso del catálogo (Configuración › ' + (kind === 'eq' ? 'Equipos' : 'Personal') + ')'); return true; }
-      const hit = rcBusy(kind, c, rcTaskDays(t), rcShs(s), null);
-      mutate(() => { normRec(t)[kind].push({ a: it.a, c, n: it.n, s }); t.rec[kind].sort((p, q) => p.c.localeCompare(q.c)); });
-      toast(hit.length ? `${c} asignado · ⚠ cruce en ${hit.length} día(s) con otras asignaciones` : `${c} asignado`); return true;
+      const f = kind === 'pe' ? rcF({ f: $('[data-rq="f"]', row).value }) : 100, hit = rcBusy(kind, c, rcTaskDays(t), rcShs(s), null, f);
+      mutate(() => { const o = { a: it.a, c, n: it.n, s }; if (kind === 'pe') o.f = f; normRec(t)[kind].push(o); t.rec[kind].sort((p, q) => p.c.localeCompare(q.c)); });
+      toast(hit.length ? `${c} asignado · ⚠ ${kind === 'pe' ? 'supera 100 % de dedicación' : 'cruce'} en ${hit.length} día(s)` : `${c} asignado${kind === 'pe' ? ` (${f}%)` : ''}`); return true;
     }
     return false;
   }
   if (e.type !== 'change') return false;
+  if (el.dataset.rq === 'c' && el.closest('.rcnew.pe')) { const op = el.selectedOptions[0], fr = op ? +op.dataset.free : 0, fi = $('[data-rq="f"]', el.closest('.rcnew')); if (fi && fr > 0) fi.value = Math.max(5, Math.floor(fr / 5) * 5); return true; }
   if (el.dataset.rq && el.closest('.rcnew')) return true;
+  if (el.dataset.rcf != null) { const i = +el.dataset.rcf; mutate(() => { normRec(t).pe[i].f = rcF({ f: el.value }); }); return true; }
   if (el.dataset.rcs) { const [k, i] = el.dataset.rcs.split('|'); mutate(() => { normRec(t)[k][+i].s = el.value; }); return true; }
   return false;
 }
@@ -1848,18 +1855,22 @@ function renderCfg(kind) {
   const occ = x => G.M[rcKey(kind, x.c)] || {};
   const ent = (x, d, s) => (occ(x)[d + s] || []).filter(e => !F.prj || e.p === F.prj);
   const at = (x, d) => ['D', 'N'].map(s => [s, ent(x, d, s)]).filter(([, v]) => v.length);
-  const nextFree = x => { const o = occ(x); for (let d = F.ref; d < F.ref + 1100; d++) if (!o[d + 'D'] && !o[d + 'N']) return d; return null; };
+  const ld = (x, d) => Math.max(rcSum(ent(x, d, 'D')), rcSum(ent(x, d, 'N'))); // carga del día (% en el turno más cargado)
+  const nextFree = x => { for (let d = F.ref; d < F.ref + 1100; d++) if (ld(x, d) < 100) return d; return null; };
   const prjsOf = x => [...new Set(Object.entries(occ(x)).filter(([k]) => +k.slice(0, -1) >= F.ref).flatMap(([, v]) => v.map(e => e.p)))];
   if (!UI.cfF0) { UI.cfF0 = 1; const ks = items.flatMap(x => Object.keys(occ(x)).map(k => +k.slice(0, -1))), first = ks.length ? Math.min(...ks.filter(d => d >= F.a).concat([Infinity])) : Infinity; // abrir donde hay asignaciones
     if (isFinite(first) && !ks.some(d => d >= F.a && d < F.a + F.n)) F.a = monday(first); }
   const days = Array.from({ length: F.n }, (_, i) => F.a + i), nw = d => dow(d) === 0 || dow(d) === 6;
-  const act = items.filter(x => !x.off), busy = act.filter(x => at(x, F.ref).length);
-  const conf = []; items.forEach(x => days.forEach(d => ['D', 'N'].forEach(s => { const v = ent(x, d, s); if (v.length > 1) conf.push([x, d, s, v]); })));
+  const act = items.filter(x => !x.off), busy = act.filter(x => ld(x, F.ref) >= 100), part = act.filter(x => { const l = ld(x, F.ref); return l > 0 && l < 100; });
+  const freeAvg = act.length ? Math.round(act.reduce((a, x) => a + Math.max(0, 100 - ld(x, F.ref)), 0) / act.length) : 0;
+  const conf = []; items.forEach(x => days.forEach(d => ['D', 'N'].forEach(s => { const v = ent(x, d, s); if (rcSum(v) > 100) conf.push([x, d, s, v]); })));
+  const wdays = days.filter(d => !nw(d)), avgL = x => wdays.length ? Math.round(wdays.reduce((a, d) => a + (PE ? ld(x, d) : Math.min(100, ld(x, d))), 0) / wdays.length) : 0;
   const kpi = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
   const seg = (k, v, l) => `<button data-cff="${k}" data-v="${v}" class="${F[k] == v ? 'on' : ''}">${l}</button>`;
   const pn = id => G.prj[id] ? G.prj[id].name : '';
   const stateHtml = x => { if (x.off) return '<span class="cst off">Inactivo</span>'; const a = at(x, F.ref);
-    return a.length ? a.map(([s, v]) => `<span class="cst busy${v.length > 1 ? ' cf' : ''}" title="${esc(v.map(e => `${pn(e.p)} › ${e.w} ${e.n}`).join('\n'))}">${rcShL(s)[1]} · ${esc([...new Set(v.map(e => pn(e.p)))].join(', '))}${v.length > 1 ? ' ⚠' : ''}</span>`).join(' ') : '<span class="cst free">Disponible</span>'; };
+    const l = ld(x, F.ref), fr = l < 100 && a.length ? `<span class="cst free">Libre ${100 - l}%</span>` : '';
+    return a.length ? a.map(([s, v]) => { const sm = rcSum(v); return `<span class="cst ${sm > 100 ? 'busy cf' : sm < 100 ? 'part' : 'busy'}" title="${esc(v.map(e => `${pn(e.p)} › ${e.w} ${e.n}${PE ? ` · ${e.f}%` : ''}`).join('\n'))}">${rcShL(s)[1]}${PE ? ` ${sm}%` : ''} · ${esc([...new Set(v.map(e => pn(e.p)))].join(', '))}${sm > 100 ? ' ⚠' : ''}</span>`; }).join(' ') + ' ' + fr : `<span class="cst free">Disponible${PE ? ' 100%' : ''}</span>`; };
   let body = '';
   if (F.tab === 'cat') {
     body = groups.map(([a, l, col]) => { const rs = items.filter(x => x.a === a), used = new Set(rs.map(x => +x.c.slice(4))); let nx = 1; while (used.has(nx)) nx++;
@@ -1872,24 +1883,25 @@ function renderCfg(kind) {
       <tr class="cfnew" data-ca="${a}"><td><div class="rcpre"><em>${a}-</em><input class="in" data-cq="c" inputmode="numeric" maxlength="7" value="${String(nx).padStart(3, '0')}" title="Número de 3 dígitos"></div></td><td><input class="in" data-cq="n" placeholder="Nombre ${PE ? 'de la persona' : 'del equipo'}"></td><td><input class="in" data-cq="d" placeholder="${PE ? 'Cargo / especialidad / contacto' : 'Marca / modelo / serie'}"></td><td colspan="5"><button class="btn primary" data-cadd>+ Agregar ${PE ? 'persona' : 'equipo'}</button></td></tr>
       </tbody></table></div></div>`; }).join('');
   } else {
-    const list = items.filter(x => { if (x.off && !days.some(d => at(x, d).length)) return false; const b = days.some(d => at(x, d).length); return !F.only || (F.only === 'busy' ? b : !b); });
+    const list = items.filter(x => { if (x.off && !days.some(d => at(x, d).length)) return false; return !F.only || (F.only === 'busy' ? days.some(d => at(x, d).length) : wdays.some(d => ld(x, d) < 100)); });
     const cell = (x, d, s) => { const v = ent(x, d, s), cls = `c ${s === 'D' ? 'sd' : 'sn'}${nw(d) ? ' nw' : ''}${d === tdy ? ' td' : ''}${d === F.ref ? ' cref' : ''}`;
-      if (!v.length) return `<td class="${cls}"></td>`; const e0 = v[0];
-      const ttl = `${x.c} · ${rcShL(s)[1]} ${rcShL(s)[2]} · ${fmtL(d)}\n` + v.map(e => `${pn(e.p)} › ${e.w} ${e.n}`).join('\n') + (v.length > 1 ? `\n⚠ Cruce: asignado a ${v.length} tareas en el mismo turno` : '');
-      return `<td class="${cls}"><span class="rchip${v.length > 1 ? ' cf' : ''}" style="background:${v.length > 1 ? 'var(--crit)' : G.prj[e0.p].col}" data-cpt="${e0.p}|${e0.t}" title="${esc(ttl)}">${v.length > 1 ? '!' + v.length : ''}</span></td>`; };
+      if (!v.length) return `<td class="${cls}"></td>`; const e0 = v[0], sm = rcSum(v), col = G.prj[e0.p].col;
+      const ttl = `${x.c} · ${rcShL(s)[1]} ${rcShL(s)[2]} · ${fmtL(d)}${PE ? ` · dedicación total ${sm}%` : ''}\n` + v.map(e => `${pn(e.p)} › ${e.w} ${e.n}${PE ? ` (${e.f}%)` : ''}`).join('\n') + (sm > 100 ? (PE ? `\n⚠ Sobreasignado: ${sm}% en el mismo turno` : `\n⚠ Cruce: asignado a ${v.length} tareas en el mismo turno`) : PE && sm < 100 ? `\nDisponible ${100 - sm}%` : '');
+      const bg = sm > 100 ? 'var(--crit)' : sm < 100 ? `linear-gradient(to top,${col} ${sm}%,${col}33 ${sm}%)` : col;
+      return `<td class="${cls}"><span class="rchip${sm > 100 ? ' cf' : sm < 100 ? ' pt' : ''}" style="background:${bg}" data-cpt="${e0.p}|${e0.t}" title="${esc(ttl)}">${sm > 100 ? (PE ? sm : '!' + v.length) : sm < 100 ? sm : ''}</span></td>`; };
     const rows = groups.map(([a, l, col]) => { const rs = list.filter(x => x.a === a); if (!rs.length) return '';
-      return `<tr class="rcgrp"><td class="rc-l" style="border-left:4px solid ${col}">${PE ? PL[a] : l} <small>(${a})</small></td><td colspan="${F.n * 2 + 2}"></td></tr>` + rs.map(x => {
-        const n = days.reduce((s, d) => s + (ent(x, d, 'D').length ? 1 : 0) + (ent(x, d, 'N').length ? 1 : 0), 0), dd = days.filter(d => at(x, d).length).length;
-        return `<tr><td class="rc-l"><b>${esc(x.c)}</b><span>${esc(x.n || '')}</span></td>${days.map(d => cell(x, d, 'D') + cell(x, d, 'N')).join('')}<td class="num rc-n">${n || ''}</td><td class="num rc-n" title="Días ocupados / días del período">${Math.round(dd / F.n * 100)}%</td></tr>`; }).join(''); }).join('');
+      return `<tr class="rcgrp"><td class="rc-l" style="border-left:4px solid ${col}">${PE ? PL[a] : l} <small>(${a})</small></td><td colspan="${F.n * 2 + 3}"></td></tr>` + rs.map(x => {
+        const n = days.reduce((s, d) => s + (ent(x, d, 'D').length ? 1 : 0) + (ent(x, d, 'N').length ? 1 : 0), 0), av = avgL(x);
+        return `<tr><td class="rc-l"><b>${esc(x.c)}</b><span>${esc(x.n || '')}</span></td>${days.map(d => cell(x, d, 'D') + cell(x, d, 'N')).join('')}<td class="num rc-n">${n || ''}</td><td class="num rc-n${av > 100 ? ' ov' : ''}" title="${PE ? 'Dedicación promedio' : 'Ocupación promedio'} en los días hábiles (L–V) del período">${av}%</td><td class="num rc-n fr" title="Disponibilidad promedio en los días hábiles (L–V) del período">${Math.max(0, 100 - av)}%</td></tr>`; }).join(''); }).join('');
     body = `<div class="cfg-bar"><button class="btn" data-cfnav="-1" title="Período anterior">◀</button><button class="btn" data-cfnav="0">Hoy</button><button class="btn" data-cfnav="1" title="Período siguiente">▶</button>
         <b style="min-width:190px;text-align:center">${fmtL(days[0])} – ${fmtL(days[days.length - 1])}</b>
         <div class="seg">${seg('n', 7, '1 sem')}${seg('n', 14, '2 sem')}${seg('n', 28, '4 sem')}</div>
-        <div class="seg">${seg('only', '', 'Todos')}${seg('only', 'busy', 'Ocupados')}${seg('only', 'free', 'Disponibles')}</div></div>
-      <div class="rclg">${Object.values(G.prj).map(p => `<span><i style="background:${p.col};border-color:${p.col}"></i>${esc(p.name)}</span>`).join('')}<span><i style="background:var(--crit)"></i>Cruce</span><span><i class="sd"></i>D · Día</span><span><i class="sn"></i>N · Noche</span><span>Clic en una celda para abrir la tarea</span></div>
-      ${list.length ? `<div class="wl-wrap rcw"><table class="rct"><thead><tr><th rowspan="2" class="rc-l">${PE ? 'Persona' : 'Equipo'}</th>${days.map(d => { const [, m, dd] = ymd(d); return `<th colspan="2" class="dh${nw(d) ? ' nw' : ''}${d === tdy ? ' td' : ''}${dow(d) === 1 ? ' wk' : ''}">${DOWL[dow(d)]}<br>${dd}/${String(m + 1).padStart(2, '0')}</th>`; }).join('')}<th rowspan="2" class="num">Turnos</th><th rowspan="2" class="num">Ocup.</th></tr>
+        <div class="seg">${seg('only', '', 'Todos')}${seg('only', 'busy', 'Con asignación')}${seg('only', 'free', 'Con disponibilidad')}</div></div>
+      <div class="rclg">${Object.values(G.prj).map(p => `<span><i style="background:${p.col};border-color:${p.col}"></i>${esc(p.name)}</span>`).join('')}${PE ? '<span><i style="background:linear-gradient(to top,#64748b 50%,#64748b33 50%)"></i>Dedicación parcial (el número es el %)</span><span><i style="background:var(--crit)"></i>Sobreasignado (&gt;100 %)</span>' : '<span><i style="background:var(--crit)"></i>Cruce</span>'}<span><i class="sd"></i>D · Día</span><span><i class="sn"></i>N · Noche</span><span>Clic en una celda para abrir la tarea</span></div>
+      ${list.length ? `<div class="wl-wrap rcw"><table class="rct"><thead><tr><th rowspan="2" class="rc-l">${PE ? 'Persona' : 'Equipo'}</th>${days.map(d => { const [, m, dd] = ymd(d); return `<th colspan="2" class="dh${nw(d) ? ' nw' : ''}${d === tdy ? ' td' : ''}${dow(d) === 1 ? ' wk' : ''}">${DOWL[dow(d)]}<br>${dd}/${String(m + 1).padStart(2, '0')}</th>`; }).join('')}<th rowspan="2" class="num">Turnos</th><th rowspan="2" class="num" title="Ocupación / dedicación promedio">Ocup.</th><th rowspan="2" class="num" title="Disponibilidad promedio">Disp.</th></tr>
         <tr>${days.map(d => `<th class="sh sd${nw(d) ? ' nw' : ''}">D</th><th class="sh sn${nw(d) ? ' nw' : ''}">N</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
         : `<div class="empty">${items.length ? 'Ningún registro coincide con el filtro.' : `Aún no hay ${PE ? 'personal' : 'equipos'} en el catálogo. Agréguelos en la pestaña <b>Catálogo</b>.`}</div>`}
-      ${conf.length ? `<h3 style="color:var(--crit)">Cruces de turno en el período</h3><div class="lst rccf">${conf.map(([x, d, s, v]) => `<div class="li"><b>${esc(x.c)}</b><span>${esc(x.n || '')} · ${fmtL(d)} · ${rcShL(s)[1]}</span><span class="grow"></span>${v.map(e => `<button class="link" data-cpt="${e.p}|${e.t}">${esc(pn(e.p))} › ${e.w} ${esc(e.n)}</button>`).join(' · ')}</div>`).join('')}</div>` : ''}`;
+      ${conf.length ? `<h3 style="color:var(--crit)">${PE ? 'Sobreasignaciones (más de 100 % en el mismo turno)' : 'Cruces de turno'} en el período</h3><div class="lst rccf">${conf.map(([x, d, s, v]) => `<div class="li"><b>${esc(x.c)}</b><span>${esc(x.n || '')} · ${fmtL(d)} · ${rcShL(s)[1]}${PE ? ` · ${rcSum(v)}%` : ''}</span><span class="grow"></span>${v.map(e => `<button class="link" data-cpt="${e.p}|${e.t}">${esc(pn(e.p))} › ${e.w} ${esc(e.n)}${PE ? ` (${e.f}%)` : ''}</button>`).join(' · ')}</div>`).join('')}</div>` : ''}`;
   }
   $('#main').innerHTML = `<div class="page rcs cfg"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Configuración · ${PE ? 'Personal' : 'Equipos'}</h2><span class="tag" style="background:#e0f2fe;color:#075985">Compartido por todos los proyectos</span><span class="grow"></span>
       <div class="seg">${seg('tab', 'cat', 'Catálogo')}${seg('tab', 'occ', 'Ocupación')}</div>
@@ -1898,9 +1910,9 @@ function renderCfg(kind) {
       <button class="btn primary" data-cfcsv>Excel (CSV)</button></div>
     <div class="kpis" style="margin-top:12px">
       ${kpi(PE ? 'Personal registrado' : 'Equipos registrados', act.length, groups.map(([a]) => `${a} ${act.filter(x => x.a === a).length}`).join(' · ') + (items.length > act.length ? ` · ${items.length - act.length} inactivo(s)` : ''))}
-      ${kpi('Ocupados al ' + fmtD(F.ref), busy.length, act.length ? Math.round(busy.length / act.length * 100) + '% del activo' : '', '#c2410c')}
-      ${kpi('Disponibles al ' + fmtD(F.ref), act.length - busy.length, groups.map(([a]) => `${a} ${act.filter(x => x.a === a && !at(x, F.ref).length).length}`).join(' · '), '#059669')}
-      ${kpi('Cruces de turno', conf.length, conf.length ? 'en el período de Ocupación' : 'sin cruces en el período', conf.length ? 'var(--crit)' : '#059669')}
+      ${kpi('Ocupados al ' + fmtD(F.ref), busy.length, (act.length ? Math.round(busy.length / act.length * 100) + '% del activo' : '') + (PE ? ' · dedicación ≥ 100 %' : ''), '#c2410c')}
+      ${kpi('Con disponibilidad al ' + fmtD(F.ref), act.length - busy.length, PE ? `${part.length} con dedicación parcial · libre prom. ${freeAvg}%` : groups.map(([a]) => `${a} ${act.filter(x => x.a === a && ld(x, F.ref) < 100).length}`).join(' · '), '#059669')}
+      ${kpi(PE ? 'Sobreasignaciones' : 'Cruces de turno', conf.length, conf.length ? (PE ? 'turnos con más de 100 % en el período' : 'en el período de Ocupación') : 'ninguna en el período', conf.length ? 'var(--crit)' : '#059669')}
     </div>${body}</div>`;
   const m = $('#main'); m.oninput = null;
   m.onclick = e => {
@@ -1927,12 +1939,12 @@ function renderCfg(kind) {
 }
 function cfgCSV(kind) {
   const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }, G = gOcc(), F = UI.cfF;
-  const lines = [['Fecha', 'Turno', 'Horario', 'Área / Categoría', 'Código', 'Nombre', 'Detalle', 'Proyecto', 'EDT', 'Tarea', 'Cruce']], rows = [];
+  const lines = [['Fecha', 'Turno', 'Horario', 'Área / Categoría', 'Código', 'Nombre', 'Detalle', 'Proyecto', 'EDT', 'Tarea', 'Dedicación %', 'Carga del turno %', 'Cruce / sobreasignación']], rows = [];
   catDB()[kind].forEach(x => Object.entries(G.M[rcKey(kind, x.c)] || {}).forEach(([ks, v]) => { const d = +ks.slice(0, -1), s = ks.slice(-1);
-    v.filter(e => !F.prj || e.p === F.prj).forEach(e => rows.push([d, s, x, e, v.length > 1])); }));
+    v.filter(e => !F.prj || e.p === F.prj).forEach(e => rows.push([d, s, x, e, rcSum(v)])); }));
   if (!rows.length) return toast('No hay asignaciones para exportar');
   rows.sort((p, r) => p[0] - r[0] || p[1].localeCompare(r[1]) || p[2].c.localeCompare(r[2].c));
-  rows.forEach(([d, s, x, e, cf]) => lines.push([fmtD(d), rcShL(s)[1], rcShL(s)[2], rcKind(kind, x.a)[1], x.c, x.n, x.d, G.prj[e.p].name, e.w, e.n, cf ? 'Sí' : '']));
+  rows.forEach(([d, s, x, e, cf]) => lines.push([fmtD(d), rcShL(s)[1], rcShL(s)[2], rcKind(kind, x.a)[1], x.c, x.n, x.d, G.prj[e.p].name, e.w, e.n, e.f, cf, cf > 100 ? 'Sí' : '']));
   download(`Cronos Plan - ocupación de ${kind === 'pe' ? 'personal' : 'equipos'}.csv`, '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 
