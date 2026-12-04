@@ -443,7 +443,7 @@ function colTpl() { const ws = COLS.map(c => c.k === 'name' ? 'minmax(200px,1fr)
 const colMin = () => COLS.reduce((s, c) => s + (c.k === 'name' ? 200 : c.w), 0);
 function renderGantt() {
   if (!$('#gbody')) mountView();
-  const grid = $('#grid'); grid.style.width = Math.min(UI.gridW, Math.max(260, $('#main').clientWidth - 280)) + 'px';
+  const grid = $('#grid'); const mw = $('#main').clientWidth; grid.style.width = Math.min(UI.gridW, DEV() === 'cel' ? Math.max(150, mw * 0.5) : Math.max(260, mw - 280)) + 'px';
   const tpl = colTpl(); $('#ghead').style.minWidth = $('#gbody').style.minWidth = colMin() + 'px';
   $('#ghead').style.gridTemplateColumns = tpl;
   $('#ghead').innerHTML = COLS.map(c => `<div class="${c.k === 'dur' || c.k === 'prog' ? 'num' : ''}">${c.t}</div>`).join('');
@@ -1877,12 +1877,41 @@ function themeMenu(btn) {
   const m = $('#menu'); m.style.left = Math.min(btn.getBoundingClientRect().left, innerWidth - m.offsetWidth - 10) + 'px';
 }
 sysDark.addEventListener('change', () => { if (themePref() === 'system') applyTheme('system'); });
+/* ---------- vista por dispositivo: PC / Tablet / Celular (se guarda en este navegador) ---------- */
+const DEV_KEY = 'cronosplan.device';
+const DEVS = [
+  ['auto', 'Automática', 'Se adapta sola al tamaño de la pantalla'],
+  ['pc', 'PC', 'Escritorio: paneles fijos y redimensionables'],
+  ['tab', 'Tablet', 'Menú desplegable, botones táctiles y detalles flotantes'],
+  ['cel', 'Celular', 'Una columna, menú y detalles a pantalla completa']
+];
+const DEVW = { tab: 1024, cel: 430 }; // ancho de la vista previa cuando se fuerza en una pantalla mayor
+const devPref = () => { try { return localStorage.getItem(DEV_KEY) || 'auto'; } catch (e) { return 'auto'; } };
+const devAuto = () => { const w = innerWidth, touch = matchMedia('(pointer:coarse)').matches; return w < 700 ? 'cel' : (w < 1100 || (touch && w < 1400)) ? 'tab' : 'pc'; };
+const DEV = () => document.documentElement.dataset.dev || 'pc';
+function applyDev(pref, rerender) {
+  pref = pref || devPref();
+  const d = pref === 'auto' ? devAuto() : pref, h = document.documentElement, was = h.dataset.dev;
+  h.dataset.dev = d;
+  if (pref !== 'auto' && DEVW[d] && innerWidth > DEVW[d] + 40) h.dataset.frame = d; else delete h.dataset.frame;
+  const it = DEVS.find(x => x[0] === pref) || DEVS[0], lb = $('#devLbl'); if (lb) lb.textContent = pref === 'auto' ? 'Auto · ' + (DEVS.find(x => x[0] === d) || DEVS[1])[1] : it[1];
+  if (d === 'pc') navOpen(false);
+  if (rerender || (was && was !== d)) { applySide(); if (P) render(); }
+}
+function setDev(pref) { try { localStorage.setItem(DEV_KEY, pref); } catch (e) { } applyDev(pref, true); toast('Vista: ' + (DEVS.find(x => x[0] === pref) || DEVS[0])[1]); }
+function devMenu(btn) {
+  const cur = devPref();
+  openMenu(btn, `<div class="mh">Visualizar en</div>${DEVS.map(([k, l, d]) => `<button class="thm ${k === cur ? 'on' : ''}" data-m="dev:${k}" title="${d}"><span class="dvi">${{ auto: '⟳', pc: '🖥', tab: '▭', cel: '▯' }[k]}</span><span style="display:flex;flex-direction:column;align-items:flex-start;flex:1"><span>${l}</span><small style="margin:0;color:var(--muted);font-weight:400;font-size:11px;white-space:normal">${d}</small></span><small>${k === cur ? '✓' : ''}</small></button>`).join('')}`);
+  const m = $('#menu'); m.style.left = Math.max(6, Math.min(btn.getBoundingClientRect().left, innerWidth - m.offsetWidth - 10)) + 'px';
+}
+function navOpen(on) { document.body.classList.toggle('nav-open', on === undefined ? !document.body.classList.contains('nav-open') : !!on); }
 function onMenu(e) {
   const b = e.target.closest('[data-m]'); if (!b) return; closeMenu();
   const a = b.dataset.m;
   if (a.startsWith('open:')) return openProject(a.slice(5));
   if (a === 'all') return openAll();
   if (a.startsWith('theme:')) return setTheme(a.slice(6));
+  if (a.startsWith('dev:')) return setDev(a.slice(4));
   if (/^(bopen|bgantt|bst|bpr|bvw|bvx|bvsave|bvreset)(:|$)/.test(a)) return bdMenuAct(a);
   const fns = {
     pnew: () => { const p = newProject('Nuevo proyecto'); DB.projects.push(p); openProject(p.id); settingsModal(); },
@@ -2462,7 +2491,7 @@ function onKey(e) {
   const k = e.key, ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
   if (ctrl && k.toLowerCase() === 'y') { e.preventDefault(); return redo(); }
-  if (k === 'Escape') { closeMenu(); closePop(); if (UI.drawer) { UI.drawer = null; renderDrawer(); } return; }
+  if (k === 'Escape') { closeMenu(); closePop(); navOpen(false); if (UI.drawer) { UI.drawer = null; renderDrawer(); } return; }
   if (UI.view !== 'gantt') return;
   if (k === 'Insert' || (ctrl && k === 'Enter')) { e.preventDefault(); return addTask(false); }
   if (!UI.sel || !byId(UI.sel)) return;
@@ -2478,7 +2507,7 @@ function onKey(e) {
   if (k === 'ArrowLeft' || k === 'ArrowRight') { const t = byId(UI.sel); if (isSum(t.id)) { t.collapsed = k === 'ArrowLeft'; save(); render(); } }
 }
 
-function applySide() { const s = $('#tabs'); s.style.width = UI.sideW + '%'; s.classList.toggle('mini', s.getBoundingClientRect().width < 120); }
+function applySide() { const s = $('#tabs'); if (DEV() !== 'pc') { s.style.width = ''; s.classList.remove('mini'); return; } s.style.width = UI.sideW + '%'; s.classList.toggle('mini', s.getBoundingClientRect().width < 120); }
 /* ---------- arranque ---------- */
 function init() {
   DB = load(); catMigrate(); Object.assign(UI, DB.ui || {}); if (!(DB.ui || {}).q) UI.gridW = Math.max(UI.gridW, 980);
@@ -2496,6 +2525,10 @@ function init() {
   $('#projBtn').onclick = e => { e.stopPropagation(); projectsMenu($('#projBtn')); };
   $('#ioBtn').onclick = e => { e.stopPropagation(); ioMenu($('#ioBtn')); };
   $('#themeBtn').onclick = e => { e.stopPropagation(); themeMenu($('#themeBtn')); }; applyTheme();
+  $('#devBtn').onclick = e => { e.stopPropagation(); devMenu($('#devBtn')); }; applyDev();
+  $('#navBtn').onclick = e => { e.stopPropagation(); navOpen(); };
+  $('#navBack').onclick = () => navOpen(false);
+  $('#tabs').addEventListener('click', e => { if (DEV() !== 'pc' && !e.target.closest('[data-inc]') && e.target.closest('[data-view],[data-scope]')) navOpen(false); });
   $('#settingsBtn').onclick = () => ALL() ? toast('Elija un proyecto en el árbol para configurarlo') : settingsModal();
   applySide();
   const ss = $('#sideSplit');
@@ -2509,11 +2542,11 @@ function init() {
     ds.onpointerup = () => { ds.classList.remove('drag'); ds.onpointermove = ds.onpointerup = null; save(); render(); }; });
   $('#fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
   document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('#menu') && !e.target.closest('#projBtn,#ioBtn,#themeBtn,[data-a="baseline"]')) closeMenu();
+    if (!e.target.closest('#menu') && !e.target.closest('#projBtn,#ioBtn,#themeBtn,#devBtn,[data-a="baseline"]')) closeMenu();
     if (!e.target.closest('#pop') && !e.target.closest('path.hit')) closePop();
   });
   document.addEventListener('keydown', onKey);
-  window.addEventListener('resize', () => { applySide(); if (UI.view === 'gantt') render(); });
+  window.addEventListener('resize', () => { applyDev(); applySide(); if (UI.view === 'gantt') render(); });
   window.addEventListener('beforeunload', () => { try { localStorage.setItem(STORE, JSON.stringify(DB)); } catch (e) { } });
   if (DB.current === ALLID) { P = DB.projects[0]; openAll(); } else openProject(DB.current);
 }

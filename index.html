@@ -4,21 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cronos Plan</title>
-<script>try{var p=localStorage.getItem('cronosplan.theme')||'system';document.documentElement.dataset.theme=p==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p}catch(e){}</script>
-<link rel="stylesheet" href="styles.css?v=31">
+<script>try{var p=localStorage.getItem('cronosplan.theme')||'system';document.documentElement.dataset.theme=p==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p;var d=localStorage.getItem('cronosplan.device')||'auto',w=innerWidth;if(d==='auto')d=w<700?'cel':(w<1100||(matchMedia('(pointer:coarse)').matches&&w<1400))?'tab':'pc';document.documentElement.dataset.dev=d}catch(e){}</script>
+<link rel="stylesheet" href="styles.css?v=32">
 </head>
 <body>
 <header class="top">
+  <button id="navBtn" class="nav-btn" title="Menú"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   <div class="brand">
     <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="var(--accent)"/><rect x="7" y="9" width="12" height="3.2" rx="1.6" fill="#fff"/><rect x="11" y="14.4" width="13" height="3.2" rx="1.6" fill="#fff" opacity=".85"/><rect x="15" y="19.8" width="9" height="3.2" rx="1.6" fill="#fff" opacity=".7"/></svg>
-    <span>Cronos <b>Plan</b></span>
+    <span class="brand-t">Cronos <b>Plan</b></span>
   </div>
   <button id="projBtn" class="proj-btn" title="Proyectos"><span id="projName"></span><i>▾</i></button>
   <div class="top-r">
     <span id="saveState" class="save-state">Guardado</span>
+    <button id="devBtn" class="btn ghost dev-btn" title="Visualizar en PC, Tablet o Celular"><svg class="dic" viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span id="devLbl">Vista</span></button>
     <button id="themeBtn" class="btn ghost theme-btn" title="Tema de la interfaz"><i class="tdot"></i><span id="themeLbl">Tema</span></button>
-    <button id="settingsBtn" class="btn ghost">Proyecto</button>
-    <button id="ioBtn" class="btn primary">Exportar / Importar ▾</button>
+    <button id="settingsBtn" class="btn ghost" title="Configuración del proyecto"><span class="sic">⚙</span><span class="tx">Proyecto</span></button>
+    <button id="ioBtn" class="btn primary" title="Exportar / Importar"><span class="sic">⇅</span><span class="tx">Exportar / Importar</span> ▾</button>
   </div>
 </header>
 <div class="shell">
@@ -41,6 +43,7 @@
 <div class="side-split" id="sideSplit" title="Arrastre para cambiar el ancho · doble clic para contraer"></div>
 <aside id="drawer" class="drawer"></aside>
 <div class="dr-split" id="drSplit" title="Arrastre para cambiar el ancho de los detalles"></div>
+<div class="nav-back" id="navBack"></div>
 <div class="work">
 <div class="toolbar" id="toolbar"></div>
 <main id="main"></main>
@@ -51,6 +54,6 @@
 <div id="toast" class="toast"></div>
 <div id="tip" class="tip"></div>
 <input type="file" id="fileIn" hidden accept=".json,.xml">
-<script src="app.js?v=31"></script>
+<script src="app.js?v=32"></script>
 </body>
 </html>
