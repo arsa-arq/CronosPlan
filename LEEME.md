@@ -26,7 +26,7 @@ Abra **index.html** con doble clic (Chrome o Edge). No requiere instalación; so
 - **Exportar**: PDF/Imprimir, PNG, Excel (CSV), MS Project (XML), JSON. **Importar**: JSON y MS Project XML.
 
 ## Temas visuales
-Botón de tema en la barra superior (junto a "Proyecto"). Opciones: **Sistema** (sigue el modo claro/oscuro del equipo), **Día**, **Noche**, **Cronos** (mitología griega: mármol, oro, azul egeo y franja de meandro griego) y **Times** (tonos cálidos de Claude: terracota #D97757, crema y marrón). La preferencia se guarda en el navegador (`cronosplan.theme`) y aplica a todos los módulos y proyectos.
+Botón de tema en la barra superior (junto a "Proyecto"). Opciones: **Sistema** (sigue el modo claro/oscuro del equipo), **Día**, **Noche**, **Cronos** (mitología griega: mármol, oro, azul egeo y franja de meandro griego) y **Times** (tonos cálidos de Claude: terracota #D97757, crema y marrón). Cada tema usa una sola fuente en todo el entorno: Arial (Sistema, Día y Noche), Times New Roman (Cronos) y Consolas (Times). La preferencia se guarda en el navegador (`cronosplan.theme`) y aplica a todos los módulos y proyectos.
 
 ## Atajos
 Insert o Ctrl+Enter: nueva tarea · Enter/F2: renombrar · Supr: eliminar · Alt+↑/↓: mover · Ctrl+Z / Ctrl+Y: deshacer/rehacer · Doble clic: detalles.
