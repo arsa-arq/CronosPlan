@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cronos Plan</title>
-<link rel="stylesheet" href="styles.css?v=23">
+<script>try{var p=localStorage.getItem('cronosplan.theme')||'system';document.documentElement.dataset.theme=p==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):p}catch(e){}</script>
+<link rel="stylesheet" href="styles.css?v=24">
 </head>
 <body>
 <header class="top">
@@ -15,6 +16,7 @@
   <button id="projBtn" class="proj-btn" title="Proyectos"><span id="projName"></span><i>▾</i></button>
   <div class="top-r">
     <span id="saveState" class="save-state">Guardado</span>
+    <button id="themeBtn" class="btn ghost theme-btn" title="Tema de la interfaz"><i class="tdot"></i><span id="themeLbl">Tema</span></button>
     <button id="settingsBtn" class="btn ghost">Proyecto</button>
     <button id="ioBtn" class="btn primary">Exportar / Importar ▾</button>
   </div>
@@ -50,6 +52,6 @@
 <div id="toast" class="toast"></div>
 <div id="tip" class="tip"></div>
 <input type="file" id="fileIn" hidden accept=".json,.xml">
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

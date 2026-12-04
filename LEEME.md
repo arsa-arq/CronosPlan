@@ -25,6 +25,9 @@ Abra **index.html** con doble clic (Chrome o Edge). No requiere instalación; so
 - **Calendario**: días laborables, festivos, horas por jornada (botón *Proyecto*).
 - **Exportar**: PDF/Imprimir, PNG, Excel (CSV), MS Project (XML), JSON. **Importar**: JSON y MS Project XML.
 
+## Temas visuales
+Botón de tema en la barra superior (junto a "Proyecto"). Opciones: **Sistema** (sigue el modo claro/oscuro del equipo), **Día**, **Noche**, **Cronos** (mitología griega: mármol, oro, azul egeo y franja de meandro griego) y **Times** (tonos cálidos de Claude: terracota #D97757, crema y marrón). La preferencia se guarda en el navegador (`cronosplan.theme`) y aplica a todos los módulos y proyectos.
+
 ## Atajos
 Insert o Ctrl+Enter: nueva tarea · Enter/F2: renombrar · Supr: eliminar · Alt+↑/↓: mover · Ctrl+Z / Ctrl+Y: deshacer/rehacer · Doble clic: detalles.
 - **Panel de detalles**: organizado en secciones colapsables: *Configuración inicial* (nombre, tipo, fechas, prioridad, color, predecesoras, cantidad programada y presupuesto BAC por categoría), *Control de ejecución* (avance, estado, cantidad ejecutada, AC/PV/EV por categoría, cobros y resultado) y *Notas e indicadores*. El estado abierto/cerrado se conserva al cambiar de tarea. El panel se abre a la izquierda, junto al panel de navegación, como columna propia: el módulo consultado se reacomoda en el espacio restante (sin taparse) y el ancho del panel se ajusta arrastrando su borde derecho.
