@@ -605,3 +605,14 @@ body,.top,.side,.toolbar,.row,.drawer,.bar,.menu{transition:background-color .25
 [data-theme=times] .side-h{color:#e8a283}
 [data-theme=times] .page h2,[data-theme=times] .page h3{font-weight:500}
 [data-theme=times] .save-state{color:#fbe3d7}
+
+/* dedicación % del personal clave */
+.rcr.pe{grid-template-columns:76px 1fr 58px 86px 26px}
+.rcnew.pe select.rcpick{grid-column:1/3}
+.rcpct{display:flex;align-items:center;gap:2px;min-width:0}
+.rcpct .in{padding:4px 3px;text-align:right;min-width:0;width:100%}
+.rcpct i{font-style:normal;color:var(--muted);font-size:11px}
+.cst.part{background:#fef9c3;color:#854d0e;cursor:help}
+.rchip.pt{color:#0f172a;font-size:9px;box-shadow:inset 0 0 0 1px rgba(15,23,42,.15)}
+.rct td.rc-n.ov{color:var(--crit)}
+.rct td.rc-n.fr{color:#059669}
