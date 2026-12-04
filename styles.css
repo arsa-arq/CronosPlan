@@ -714,3 +714,55 @@ body,.top,.side,.toolbar,.row,.drawer,.bar,.menu{transition:background-color .25
 .db-map{width:100%;aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:var(--soft);position:relative;isolation:isolate}
 .db-map .geo-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--muted);font-size:12px}
 @media (max-width:1000px){.db-hero{grid-template-columns:1fr}}
+/* ===== Vista por dispositivo: html[data-dev=pc|tab|cel] (botón Vista); html[data-frame] = vista previa forzada en pantalla mayor ===== */
+.nav-btn{display:none;background:transparent;border:0;color:var(--nav-text);padding:6px;margin-left:-6px;border-radius:8px;cursor:pointer}
+.nav-btn:hover{background:var(--nav-2)}
+.dev-btn .dic{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.sic{display:none}
+.nav-back{display:none}
+.menu .dvi{width:22px;text-align:center;font-size:15px}
+html[data-frame]{background:#1e293b;overflow:hidden}
+html[data-frame] body{overflow:hidden;clip-path:inset(0)}
+html[data-frame] body{max-width:430px;width:100%;margin:0 auto;box-shadow:0 0 0 1px rgba(0,0,0,.3),0 10px 40px rgba(0,0,0,.5);position:relative}
+html[data-frame=tab] body{max-width:1024px}
+/* Tablet y Celular: menú lateral desplegable y panel de detalles flotante */
+html:not([data-dev=pc]) .nav-btn{display:inline-flex}
+html:not([data-dev=pc]) .shell{position:relative}
+html:not([data-dev=pc]) .side{position:absolute;left:0;top:0;bottom:0;width:270px!important;max-width:85%;z-index:1500;transform:translateX(-105%);transition:transform .2s ease;visibility:hidden}
+html:not([data-dev=pc]) body.nav-open .side{transform:none;visibility:visible;box-shadow:4px 0 24px rgba(0,0,0,.35)}
+html:not([data-dev=pc]) body.nav-open .nav-back{display:block;position:absolute;inset:0;background:rgba(15,23,42,.45);z-index:1450}
+html:not([data-dev=pc]) .side-split,html:not([data-dev=pc]) .dr-split,html:not([data-dev=pc]) body.dr-on .dr-split{display:none!important}
+html:not([data-dev=pc]) .drawer.open{position:absolute;left:0;top:0;bottom:0;width:min(440px,100%)!important;z-index:1400;box-shadow:6px 0 28px rgba(0,0,0,.3)}
+html:not([data-dev=pc]) .btn,html:not([data-dev=pc]) .side button{min-height:36px}
+html:not([data-dev=pc]) .side .tn{min-height:34px}
+html:not([data-dev=pc]) .top{gap:10px}
+html:not([data-dev=pc]) #saveState{display:none}
+html:not([data-dev=pc]) .proj-btn{max-width:220px}
+html:not([data-dev=pc]) .db-hero,html:not([data-dev=pc]) .ctwo{grid-template-columns:1fr}
+html:not([data-dev=pc]) .db-grid{grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr))}
+html:not([data-dev=pc]) .db-hero .db-map{max-height:420px;aspect-ratio:auto;height:360px}
+html:not([data-dev=pc]) .menu{max-height:80vh;overflow:auto}
+html:not([data-dev=pc]) .menu button{min-height:38px}
+/* Solo Celular */
+html[data-dev=cel] body{font-size:14px}
+html[data-dev=cel] .top{height:50px;padding:0 10px;gap:6px}
+html[data-dev=cel] .brand-t,html[data-dev=cel] #themeLbl,html[data-dev=cel] #devLbl,html[data-dev=cel] .tx{display:none}
+html[data-dev=cel] .sic{display:inline}
+html[data-dev=cel] .top-r{gap:5px}
+html[data-dev=cel] .top .btn{padding:6px 9px}
+html[data-dev=cel] .proj-btn{max-width:none;flex:1;min-width:0;padding:6px 8px}
+html[data-dev=cel] .drawer.open{width:100%!important}
+html[data-dev=cel] .toolbar{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:6px 8px;min-height:46px;scrollbar-width:thin}
+html[data-dev=cel] .toolbar>*{flex:none}
+html[data-dev=cel] input,html[data-dev=cel] select,html[data-dev=cel] textarea{font-size:16px}
+html[data-dev=cel] .two,html[data-dev=cel] .three,html[data-dev=cel] .cgrid{grid-template-columns:1fr}
+html[data-dev=cel] .db-grid{grid-template-columns:1fr}
+html[data-dev=cel] .db-rks{grid-template-columns:repeat(2,1fr)}
+html[data-dev=cel] .kpis,html[data-dev=cel] .db-hero>.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+html[data-dev=cel] .db-hero .db-map{height:300px}
+html[data-dev=cel] .cb{grid-template-columns:100px 1fr}
+html[data-dev=cel] .geo{flex-direction:column}
+html[data-dev=cel] .geo-side{width:auto!important;max-height:40%;border-right:0;border-bottom:1px solid var(--line)}
+html[data-dev=cel] .modal{width:100%;max-height:100%;height:100%;border-radius:0}
+html[data-dev=cel] .modal-back{align-items:stretch}
+html[data-dev=cel] main{-webkit-overflow-scrolling:touch}
