@@ -6,9 +6,9 @@
   --sel:#e6fffa; --hover:#f8fafc; --nw:#f1f4f7;
   --soft:#f1f5f9; --head:#fafbfc; --chip:#e2e8f0; --text2:#334155; --line-3:#cbd5e1;
   --nav:#0f172a; --nav-2:#1e293b; --nav-line:#334155; --nav-text:#e2e8f0; --nav-dim:#cbd5e1; --nav-hi:#fff; --nav-mute:#64748b; --nav-acc:#5eead4; --nav-on:#134e4a;
-  --hfont:inherit;
+  --font:Arial,"Helvetica Neue",Helvetica,sans-serif; --hfont:var(--font);
   --rh:34px; --shadow:0 8px 30px rgba(15,23,42,.12);
-  font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  font-family:var(--font);
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -444,7 +444,7 @@ table.wl{border-collapse:collapse;font-size:11.5px}
 .geo-map{flex:1;min-width:0;position:relative;background:var(--chip);isolation:isolate;z-index:0}
 .geo-map.picking,.geo-map.picking .leaflet-container{cursor:crosshair!important}
 .geo-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);padding:30px;text-align:center}
-.geo-pos{background:rgba(255,255,255,.92);padding:3px 8px;border-radius:6px;font:12px/1.4 ui-monospace,Consolas,monospace;color:#0f172a;box-shadow:0 1px 4px rgba(0,0,0,.2);white-space:pre}
+.geo-pos{background:rgba(255,255,255,.92);padding:3px 8px;border-radius:6px;font:12px/1.4 var(--font);color:#0f172a;box-shadow:0 1px 4px rgba(0,0,0,.2);white-space:pre}
 .gpop{font-size:12.5px}
 .gp-h{border-left:4px solid;padding-left:8px;margin-bottom:8px;display:flex;flex-direction:column}
 .gp-h b{font-size:14px}.gp-h small{color:var(--muted)}
@@ -470,14 +470,14 @@ table.wl{border-collapse:collapse;font-size:11.5px}
 .rcg>small{display:block;padding:4px 8px 6px}
 .rcr{display:grid;grid-template-columns:84px 1fr 92px 30px;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--line-2)}
 .rcr .in{padding:4px 6px;min-width:0}
-.rcr code{font:600 12px ui-monospace,Consolas,monospace;padding:3px 6px;border-radius:6px;background:var(--soft);border-left:3px solid var(--c);white-space:nowrap}
+.rcr code{font:600 12px var(--font);padding:3px 6px;border-radius:6px;background:var(--soft);border-left:3px solid var(--c);white-space:nowrap}
 .rcr .btn{padding:4px 0;justify-content:center}
 .rcnew{background:var(--head);border-bottom:0}
 .rcpre{display:flex;align-items:center;gap:2px;min-width:0}
-.rcpre em{font:600 12px ui-monospace,Consolas,monospace;color:var(--muted);font-style:normal}
+.rcpre em{font:600 12px var(--font);color:var(--muted);font-style:normal}
 .rcpre select.in{padding:4px 2px;width:50px;flex:none}
 .rcpre input.in{width:100%}
-.rcl .li code{font:600 12px ui-monospace,Consolas,monospace;margin-right:6px}
+.rcl .li code{font:600 12px var(--font);margin-right:6px}
 
 /* ---------- módulo Recursos: calendario por turnos ---------- */
 .rclg{display:flex;flex-wrap:wrap;gap:6px 16px;margin:14px 0 8px;font-size:12px;color:var(--muted)}
@@ -496,7 +496,7 @@ table.rct{border-collapse:separate;border-spacing:0;font-size:11.5px;background:
 .rct th.sd{background:#fffbeb}.rct th.sn{background:#e0e7ff;color:#3730a3}
 .rct .rc-l{position:sticky;left:0;z-index:1;background:var(--panel);text-align:left;padding:4px 10px;min-width:210px;max-width:260px;border-right:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rct thead .rc-l{z-index:3;background:var(--head)}
-.rct td.rc-l b{font-family:ui-monospace,Consolas,monospace;margin-right:8px}
+.rct td.rc-l b{font-family:var(--font);margin-right:8px}
 .rct td.rc-l span{color:var(--muted)}
 .rct tr.rcgrp td{background:var(--hover);font-weight:700;font-size:12px;padding:6px 10px;color:var(--text2)}
 .rct tr.rcgrp td.rc-l{background:var(--hover)}
@@ -528,7 +528,7 @@ table.rct{border-collapse:separate;border-spacing:0;font-size:11.5px;background:
 table.cfgt{width:100%;border:0}
 .cfgt td{vertical-align:middle}
 .cfgt .in{padding:4px 6px}
-code.cfc{font:600 12px ui-monospace,Consolas,monospace;padding:3px 6px;border-radius:6px;background:var(--soft);border-left:3px solid var(--c);white-space:nowrap}
+code.cfc{font:600 12px var(--font);padding:3px 6px;border-radius:6px;background:var(--soft);border-left:3px solid var(--c);white-space:nowrap}
 .cfoff td{opacity:.55}
 .cfnew td{background:var(--head)}
 .cst{display:inline-block;font-size:11.5px;font-weight:600;border-radius:8px;padding:2px 8px;margin:1px 0;white-space:nowrap}
@@ -546,6 +546,8 @@ code.cfc{font:600 12px ui-monospace,Consolas,monospace;padding:3px 6px;border-ra
 .menu .thm .sw i{width:11px;height:18px;display:block}
 .menu .thm small{margin-left:auto;color:var(--faint);font-size:11px}
 .page h2,.page h3,.brand{font-family:var(--hfont)}
+/* una sola fuente por tema en todo el entorno (incluye mapa, popups y controles) */
+body,body *,body *::before,body *::after,.leaflet-container,.leaflet-popup-content{font-family:var(--font)!important}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--text)}
 body,.top,.side,.toolbar,.row,.drawer,.bar,.menu{transition:background-color .25s,color .25s,border-color .25s}
 
@@ -569,7 +571,7 @@ body,.top,.side,.toolbar,.row,.drawer,.bar,.menu{transition:background-color .25
   --accent:#1560a8; --accent-2:#0c467f; --accent-soft:#dbe8f6; --sel:#e8f0f9; --nw:#ece3cf; --today:#d39a1c; --crit:#c0462a;
   --sum:#5b3d1e; --base:#c9b88f;
   --nav:#0b2545; --nav-2:#13396b; --nav-line:#22497c; --nav-text:#f4ead0; --nav-dim:#d5deeb; --nav-hi:#fff7de; --nav-mute:#8497b8; --nav-acc:#e3b54a; --nav-on:#1b4a85;
-  --hfont:"Palatino Linotype","Book Antiqua",Palatino,Georgia,serif; --shadow:0 10px 30px rgba(11,37,69,.22)}
+  --font:"Times New Roman",Times,serif; --hfont:var(--font); --shadow:0 10px 30px rgba(11,37,69,.22)}
 [data-theme=cronos] body{background:
   radial-gradient(120% 60% at 10% 0%,rgba(255,255,255,.55),transparent 60%),
   radial-gradient(80% 50% at 90% 100%,rgba(201,184,143,.25),transparent 70%),
@@ -591,7 +593,7 @@ body,.top,.side,.toolbar,.row,.drawer,.bar,.menu{transition:background-color .25
   --accent:#d97757; --accent-2:#b85c3c; --accent-soft:#f7e3d9; --sel:#fbefe8; --nw:#ebe7dc; --today:#6a9bcc; --crit:#b23b2e;
   --sum:#5e4a3a; --base:#cfc8b6;
   --nav:#d97757; --nav-2:#262624; --nav-line:#3a3936; --nav-text:#fffaf3; --nav-dim:#d8d3c6; --nav-hi:#fffaf3; --nav-mute:#8f8a7d; --nav-acc:#e8a283; --nav-on:#3d2c24;
-  --hfont:Georgia,"Times New Roman",serif; --shadow:0 10px 30px rgba(61,57,41,.16)}
+  --font:Consolas,"Lucida Console","Courier New",monospace; --hfont:var(--font); --shadow:0 10px 30px rgba(61,57,41,.16)}
 [data-theme=times] .top{background:linear-gradient(90deg,#d97757,#c96442 60%,#bd5d3a)}
 [data-theme=times] .brand{--accent:#262624}
 [data-theme=times] .brand b{color:#262624}
