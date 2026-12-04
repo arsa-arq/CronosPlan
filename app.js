@@ -221,7 +221,7 @@ function load() {
 let saveT;
 function save() {
   GVER++; if (DB.projects) catMigrate();
-  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
@@ -1140,17 +1140,47 @@ function dProj(cut) { // indicadores del proyecto activo (P/R ya calculados)
   const fin = prog >= 100 ? null : spiP && spiP > 0.05 && cut >= a ? wd(wi(a) + Math.round(durW / Math.min(spiP, 5)) - 1) : b;
   return { ts, leaves, live, roots, prog, plan, ...k, a, b, late, blEnd, varE: blEnd != null ? wi(b) - wi(blEnd) : null, spi, cpi, fin, crit: live.filter(t => R[t.id].crit && t.progress < 100) };
 }
-function dPortfolio(cut) {
+function dPortfolio(cut, ids, area) {
   const cur = P, out = [];
-  DB.projects.forEach((q, qi) => { P = q; buildCal(); compute(); const o = dProj(cut);
+  DB.projects.forEach((q0, qi) => { if (!ids.includes(q0.id)) return; const q = P = dScope(q0, area); buildCal(); compute(); const o = dProj(cut); dPts(q0);
     const stg = {}; o.live.forEach(t => { const g = (BGROUPS.find(g => g[2].includes(t.status)) || BGROUPS[0])[0]; const c = costTot(t.id, cut); stg[g] = (stg[g] || 0) + (c.bac || 0); });
     const cob = []; q.tasks.forEach(t => (t.cobros || []).forEach(c => cob.push(c)));
     out.push({ id: q.id, name: q.name, col: RCOLORS[qi % RCOLORS.length], prog: o.prog, plan: o.plan, bac: o.bac, pv: o.pv, ev: o.ev, ac: o.ac, fac: o.fac, res: o.res, spi: o.spi, cpi: o.cpi,
       a: o.a, b: o.b, fin: o.fin, varE: o.varE, late: o.late.length, n: o.live.length, stg, cob });
   });
-  P = cur; if (P) { buildCal(); compute(); }
+    P = cur; if (P) { buildCal(); compute(); }
   out.forEach(o => o.h = dHealth(o));
   return out;
+}
+function dScope(proj, area) { // copia del proyecto con solo las tareas del área (fase principal) elegida
+  if (!area) return proj;
+  const c = JSON.parse(JSON.stringify(proj)), by = {}; c.tasks.forEach(t => by[t.id] = t);
+  const isPrj = id => String(id).startsWith('prj_'), areaOf = t => { let x = t; while (x.parent && by[x.parent] && !isPrj(x.parent)) x = by[x.parent]; return x; };
+  const keep = new Set(c.tasks.filter(t => !isPrj(t.id) && areaOf(t).name === area).map(t => t.id));
+  c.tasks.forEach(t => { if (isPrj(t.id) && c.tasks.some(x => x.parent === t.id && keep.has(x.id))) keep.add(t.id); });
+  c.tasks = c.tasks.filter(t => keep.has(t.id)); c.auto = false; return c;
+}
+function dAreas(ids) { // áreas = fases principales de los proyectos del alcance
+  const n = new Set(); DB.projects.forEach(p => { if (ids.includes(p.id)) p.tasks.forEach(t => { if (!t.parent && t.name) n.add(t.name.trim()); }); }); return [...n];
+}
+let DPTS = []; // puntos de exploración para el mapa del tablero
+function dPts(src) { T().forEach(t => { if (!hasLL(t) || !isGeo(t)) return; const c = geoCat(t), st = STATUS.find(s => s[0] === t.status) || STATUS[0], ps = src || (t._src ? DB.projects.find(p => p.id === t._src) : null);
+  DPTS.push({ id: t.id, n: t.name, lat: t.lat, lon: t.lon, col: c[3], cat: c[1], st: st[1], pr: t.progress, prj: ps ? ps.name : P.name, pid: ps ? ps.id : P.id }); }); }
+const DBM = { map: null };
+function dMapBox() { return `<div class="db-card db-mapc"><h4>Ubicación de las exploraciones <small>${DPTS.length} punto${DPTS.length === 1 ? '' : 's'}</small></h4><div class="db-map" id="dbMap">${DPTS.length ? '<div class="geo-msg">Cargando cartografía…</div>' : '<div class="geo-msg">Sin exploraciones con coordenadas. Ubíquelas en el módulo GeoEspacial o en el panel de detalles.</div>'}</div>
+  <div class="db-leg">${GEO_CATS.map(g => `<span><i style="background:${g[3]};border-radius:50%"></i>${g[1]} <b>${DPTS.filter(p => p.cat === g[1]).length}</b></span>`).join('')}</div></div>`; }
+function dDrawMap() {
+  const el = $('#dbMap'); if (!el || !DPTS.length) return;
+  loadLeaflet().then(() => { if (!document.body.contains(el)) return; el.innerHTML = '';
+    const map = DBM.map = L.map(el, { zoomControl: true, attributionControl: false, worldCopyJump: true }).setView([4.6, -74.08], 6);
+    const B = geoBases(), bk = B[DB.geoBase] ? DB.geoBase : 'Calles'; B[bk].addTo(map); L.control.layers(B, null, { position: 'topright', collapsed: true }).addTo(map);
+    map.on('baselayerchange', e => { DB.geoBase = e.name; save(); });
+    const g = L.featureGroup().addTo(map);
+    DPTS.forEach(p => L.circleMarker([p.lat, p.lon], { radius: 7, color: '#fff', weight: 2, fillColor: p.col, fillOpacity: .95 })
+      .bindTooltip(`<b>${esc(p.n)}</b><br>${p.cat} · ${esc(p.prj)}<br>${esc(p.st)} · ${p.pr}%`, { direction: 'top', offset: [0, -6] })
+      .on('click', () => { if (p.pid === P.id || ALL()) { if (byId(p.id)) openDrawer(p.id); } else { UI.sel = p.id; openProject(p.pid); if (byId(p.id)) openDrawer(p.id); } }).addTo(g));
+    setTimeout(() => { if (!DBM.map) return; map.invalidateSize(); const b = g.getBounds(); if (b.isValid()) map.fitBounds(b.pad(0.2), { maxZoom: 14 }); }, 30);
+  }).catch(() => { el.innerHTML = '<div class="geo-msg">No se pudo cargar el mapa (requiere internet para la cartografía).</div>'; });
 }
 function dCapacity(day) { // personal y equipos del catálogo ocupados en el día (cualquier turno)
   const G = gOcc(), C = catDB(), r = {};
@@ -1161,14 +1191,26 @@ function dCapacity(day) { // personal y equipos del catálogo ocupados en el dí
 }
 function renderDashboard() {
   const lv = DLVL.some(x => x[0] === UI.dlv) ? UI.dlv : (UI.dlv = 'ceo'), L = DLVL.find(x => x[0] === lv), cut = cutDay();
-  let body;
-  try { body = lv === 'ceo' ? dbCeo(cut) : lv === 'est' ? dbEst(cut) : dbOpe(cut); } catch (err) { console.error(err); body = `<div class="empty">No fue posible calcular el tablero: ${esc(err.message)}</div>`; }
+  const ids = ALL() ? inAll() : [P.id], areas = dAreas(ids); if (UI.darea && !areas.includes(UI.darea)) UI.darea = '';
+  const area = UI.darea || '', real = P; let body, SC = null; DPTS = [];
+  if (DBM.map) { DBM.map.remove(); DBM.map = null; }
+  try {
+    if (lv === 'ceo') body = dbCeo(cut, ids, area);
+    else { if (area) { P = dScope(real, area); buildCal(); compute(); } dPts(); SC = dashCtx(); body = lv === 'est' ? dbEst(cut) : dbOpe(cut); }
+  } catch (err) { console.error(err); body = `<div class="empty">No fue posible calcular el tablero: ${esc(err.message)}</div>`; }
+  if (P !== real) { P = real; buildCal(); compute(); }
+  const scope = ALL() ? (ids.length === DB.projects.length ? `Todos los proyectos (${ids.length})` : `Consolidado de ${ids.length} proyectos`) : P.name;
   $('#main').innerHTML = `<div class="page db">
     <div class="db-top"><div class="db-sel" role="tablist" aria-label="Tipo de tablero">${DLVL.map(([k, l]) => `<button data-dlv="${k}" class="${k === lv ? 'on' : ''}" role="tab" aria-selected="${k === lv}">${l}</button>`).join('')}</div>
+      <label class="db-f">Proyecto <select class="in" data-dprjsel><option value="${ALLID}" ${ALL() ? 'selected' : ''}>Todos los proyectos</option>${DB.projects.map(p => `<option value="${p.id}" ${!ALL() && p.id === P.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="db-f">Área <select class="in" data-dareasel><option value="">Todas las áreas</option>${areas.map(a => `<option value="${esc(a)}" ${a === area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
       <span class="grow"></span>${cutInput()}</div>
-    <div class="db-hd"><h2>Tablero ${L[1]} · ${esc(lv === 'ceo' ? 'Toda la firma (' + DB.projects.length + ' proyectos)' : P.name)}</h2><span>${L[2]}</span></div>
+    <div class="db-hd"><h2>Tablero ${L[1]} · ${esc(scope)}${area ? ' · ' + esc(area) : ''}</h2><span>${L[2]}</span></div>
     ${body}</div>`;
-  const m = $('#main'); m.oninput = null; m.onchange = e => onCutChange(e);
+  const m = $('#main'); m.oninput = null;
+  m.onchange = e => { if (onCutChange(e)) return; const el = e.target;
+    if (el.dataset.dprjsel != null) { if (el.value === ALLID) { DB.allSel = null; return openAll(); } return openProject(el.value); }
+    if (el.dataset.dareasel != null) { UI.darea = el.value; save(); return render(); } };
   m.onclick = e => {
     if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); }
     const b = e.target.closest('[data-dlv]'); if (b) { UI.dlv = b.dataset.dlv; save(); return render(); }
@@ -1176,21 +1218,22 @@ function renderDashboard() {
     const t = e.target.closest('[data-id]'); if (t && byId(t.dataset.id)) openDrawer(t.dataset.id);
   };
   const svg = $('#scurve'); if (svg) {
-    const C = svg._C = dashCtx();
+    const C = SC || dashCtx();
     svg.onmousemove = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * 1000; const g = svg._geo; if (!g) return;
       const d = Math.round(g.a + (x - g.L) / g.k); if (d < g.a || d > g.b) return hideTip();
-      const p = C.plan(d), bb = C.base ? C.base(d) : null, ex = d <= C.tdy ? C.real(d) : null;
+      const pt = C.S.reduce((q, s) => s.d <= d ? s : q, C.S[0]), p = pt.p, bb = pt.b, ex = pt.e;
       const ln = $('#scur'); ln.setAttribute('x1', g.X(d)); ln.setAttribute('x2', g.X(d)); ln.style.display = '';
       tip(e, `${fmtL(d)} · Programado ${p.toFixed(1)}%` + (bb != null ? ` · Línea base ${bb.toFixed(1)}%` : '') + (ex != null ? ` · Ejecutado ${ex.toFixed(1)}%` : '')); };
     svg.onmouseleave = () => { hideTip(); $('#scur').style.display = 'none'; };
     const L0 = 50, w = 1000 - L0 - 20, k = w / Math.max(1, C.b - C.a + 1);
     svg._geo = { a: C.a, b: C.b, L: L0, k, X: d => L0 + (d - C.a + 1) * k };
   }
+  dDrawMap();
 }
 
 /* --- Gerencial (CEO): cartera de la firma --- */
-function dbCeo(cut) {
-  const PF = dPortfolio(cut), act = PF.filter(o => o.prog < 100), S = f => PF.reduce((s, o) => s + (o[f] || 0), 0);
+function dbCeo(cut, ids, area) {
+  const PF = dPortfolio(cut, ids, area), act = PF.filter(o => o.prog < 100), S = f => PF.reduce((s, o) => s + (o[f] || 0), 0);
   const bac = S('bac'), pv = S('pv'), ev = S('ev'), ac = S('ac'), fac = S('fac'), res = fac - ac;
   const cpi = ac ? ev / ac : null, spi = pv ? ev / pv : null, mg = fac ? res / fac * 100 : null;
   const risk = PF.filter(o => o.h === 'r').length, obs = PF.filter(o => o.h === 'a').length, cap = dCapacity(cut);
@@ -1205,7 +1248,7 @@ function dbCeo(cut) {
   const stack = stgTot ? `<div class="db-stack">${BGROUPS.filter(g => stgT[g[0]]).map(g => `<i style="width:${stgT[g[0]] / stgTot * 100}%;background:${SC[g[0]]}" title="${g[1]}: ${money(stgT[g[0]])}"></i>`).join('')}</div>
     <div class="db-leg">${BGROUPS.filter(g => g[0] !== 'del').map(g => `<span><i style="background:${SC[g[0]]}"></i>${g[1]} <b>${money(stgT[g[0]])}</b> <small>${stgTot ? Math.round(stgT[g[0]] / stgTot * 100) : 0}%</small></span>`).join('')}</div>` : '<div class="empty">Registre presupuestos (BAC) en las tareas para ver la cartera por etapa.</div>';
   const top = PF.slice().sort((x, y) => y.fac - x.fac);
-  return `<div class="kpis">
+  return `<div class="db-hero"><div class="kpis">
       ${dK('Proyectos activos', `${act.length} <small>/ ${PF.length}</small>`, `${risk} en riesgo · ${obs} en observación`, risk ? 'var(--crit)' : '')}
       ${dK('Cartera (BAC)', money(bac), 'presupuesto total de costos')}
       ${dK('Facturación acumulada', money(fac), `${money(ytd)} en ${cy}`)}
@@ -1214,7 +1257,7 @@ function dbCeo(cut) {
       ${dK('CPI cartera', fIdx(cpi), cpi == null ? 'sin costo real' : cpi < 1 ? 'eficiencia en costos baja' : 'eficiente en costos', cIdx(cpi))}
       ${dK('SPI cartera', fIdx(spi), spi == null ? 'sin valor planificado' : spi < 1 ? 'avance por debajo del plan' : 'según o mejor que el plan', cIdx(spi))}
       ${dK('Capacidad ocupada', pctCap(cap.pe) == null ? '—' : pctCap(cap.pe) + '%', `personal ${cap.pe.busy}/${cap.pe.tot} · equipos ${cap.eq.busy}/${cap.eq.tot}${cap.pe.over ? ` · ${cap.pe.over} sobreasignados` : ''}`, cap.pe.over ? 'var(--crit)' : '')}
-    </div>
+    </div>${dMapBox()}</div>
     <div class="db-grid">
       ${dCard('Salud de la cartera <small>clic en un proyecto para ver su tablero estratégico</small>', `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th></th><th>Proyecto</th><th>Avance real / prog.</th><th class="num">SPI</th><th class="num">CPI</th><th class="num">BAC</th><th class="num">Facturación</th><th class="num">Resultado</th><th>Fin previsto</th><th class="num">Atrasadas</th></tr></thead><tbody>
         ${PF.map(o => `<tr data-dprj="${o.id}" class="db-link"><td>${dLight(o.h)}</td><td><b>${esc(o.name)}</b></td><td style="min-width:170px">${dPR('', o.plan, o.prog)}</td><td class="num" style="color:${cIdx(o.spi)}">${fIdx(o.spi)}</td><td class="num" style="color:${cIdx(o.cpi)}">${fIdx(o.cpi)}</td>
@@ -1273,7 +1316,7 @@ function dbEst(cut) {
     ${rk('Retrasadas vs. LB', delayed == null ? '—' : delayed, delayed == null ? 'sin línea base' : 'fin posterior a la LB', delayed)}${rk('Asignaciones en conflicto', over, 'recursos sobreasignados', over)}</div>
     ${o.crit.length ? `<table class="tbl db-t"><thead><tr><th>Ruta crítica pendiente</th><th>Fin</th><th class="num">Avance</th></tr></thead><tbody>${o.crit.sort((x, y) => R[x.id].es - R[y.id].es).slice(0, 8).map(t => `<tr data-id="${t.id}" class="db-link"><td>${R[t.id].wbs} ${esc(t.name)}</td><td>${fmtD(endDay(R[t.id]))}</td><td class="num">${t.progress}%</td></tr>`).join('')}</tbody></table>` : ''}`;
   const C = dashCtx();
-  return `<div class="kpis">
+  return `<div class="db-hero"><div class="kpis">
       ${dK('Avance real', dPct(o.prog), `programado ${dPct(o.plan)}`, o.prog + 2 < o.plan ? 'var(--crit)' : '#059669')}
       ${dK('Fin programado', fmtL(o.b), o.varE == null ? 'sin línea base' : `${o.varE > 0 ? '+' : ''}${o.varE} d háb. vs. línea base`, o.varE > 0 ? 'var(--crit)' : '')}
       ${dK('Fin proyectado', o.fin ? fmtL(o.fin) : 'Terminado', 'según ritmo de avance (SPI físico)', o.fin && o.fin > o.b ? 'var(--crit)' : '#059669')}
@@ -1283,7 +1326,7 @@ function dbEst(cut) {
       ${dK('ETC · por gastar', money(etc), 'EAC − AC')}
       ${dK('TCPI', fIdx(tcpi), tcpi == null ? '' : tcpi > 1.1 ? 'eficiencia requerida difícil de lograr' : 'eficiencia requerida para cumplir BAC', tcpi != null && tcpi > 1.1 ? 'var(--crit)' : '')}
       ${dK('Resultado', money(o.res), `facturación ${money(o.fac)} − AC`, cVar(o.res))}
-    </div>
+    </div>${dMapBox()}</div>
     <div class="db-grid">
       ${dCard('Valor ganado y pronóstico de costo', evm, 'w2')}
       ${dCard('Avance por fase <small>real vs. programado al corte</small>', ph || '<div class="empty">Sin fases</div>')}
@@ -1319,7 +1362,7 @@ function dbOpe(cut) {
   const stCnt = STATUS.map(([k, l, c]) => ({ l, v: o.leaves.filter(t => t.status === k).length, c })).filter(x => x.v);
   const logT = logs.length ? `<table class="tbl db-t"><thead><tr><th>Fecha</th><th>Tarea</th><th class="num">Cantidad</th></tr></thead><tbody>${logs.slice(0, 12).map(x => `<tr data-id="${x.t.id}" class="db-link"><td>${fmtD(x.d)}</td><td>${R[x.t.id].wbs} ${esc(x.t.name)}</td><td class="num">${fmtQ(x.q)} ${esc(x.t.unit || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin registros de ejecución en los últimos 7 días</div>';
   const C = dashCtx();
-  return `<div class="kpis">
+  return `<div class="db-hero"><div class="kpis">
       ${dK('En ejecución hoy', run.length, fmtL(d0))}
       ${dK('Inician en 7 días', starts.length, 'próxima semana')}
       ${dK('Terminan en 7 días', ends.length, 'sin terminar aún', ends.length ? '#f97316' : '')}
@@ -1328,7 +1371,7 @@ function dbOpe(cut) {
       ${dK('Equipos en campo', nEq, 'hoy, en este proyecto')}
       ${dK('Hitos en 14 días', msn.length, msn.length ? msn.map(t => t.name).slice(0, 2).join(' · ') : 'ninguno próximo')}
       ${dK('Registros en 7 días', logs.length, 'cantidades ejecutadas reportadas')}
-    </div>
+    </div>${dMapBox()}</div>
     <div class="db-grid">
       ${dCard('Agenda de los próximos 14 días <small>● en curso · fin en negrita si vence esta semana</small>', agenda, 'w2')}
       ${dCard('Tareas atrasadas', lateT)}
