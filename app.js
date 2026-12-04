@@ -212,6 +212,7 @@ function load() {
 }
 let saveT;
 function save() {
+  GVER++; if (DB.projects) catMigrate();
   DB.ui = { q: 1, geoCol: UI.geoCol, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
@@ -348,9 +349,9 @@ function render(keepView) {
   $('#projName').textContent = ALL() ? (inAll().length === DB.projects.length ? 'Todos los proyectos (consolidado)' : `Consolidado: ${inAll().length} proyectos`) : P.name; renderTree();
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === UI.view));
   renderToolbar();
-  if (UI.view === 'res') UI.view = 'kpi';
+  if (UI.view === 'res') UI.view = 'kpi'; if (UI.view === 'rcs') UI.view = 'cfgpe';
   const v = UI.view;
-  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (v === 'rcs') renderRecursos(); else renderDash();
+  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (CFG_V[v]) renderCfg(CFG_V[v]); else renderDash();
   renderDrawer();
 }
 function uiMut(fn) { if (ALL()) { fn(); compute(); render(); } else mutate(fn); }
@@ -360,6 +361,7 @@ function setView(v) { UI.view = v; mountView(); render(); save(); }
 function renderToolbar() {
   const tb = $('#toolbar'), v = UI.view, s = !!UI.sel && !!byId(UI.sel);
   let h = '';
+  if (CFG_V[v]) { tb.innerHTML = `<span class="tag" style="background:#e0f2fe;color:#075985">Configuración general · información compartida por todos los proyectos</span>`; $('#drawer').style.top = tb.getBoundingClientRect().bottom + 'px'; return; }
   if (ALL()) h += `<span class="tag" style="background:#e0f2fe;color:#075985">Consolidado · solo lectura</span><span class="sep"></span>`;
   if ((v === 'gantt' || v === 'board') && !ALL()) {
     h += `<button class="tb add" data-a="add">${ic('plus')} Tarea</button><button class="tb" data-a="addms" title="Nuevo hito">${ic('ms')} Hito</button><span class="sep"></span>`;
@@ -1425,7 +1427,9 @@ function download(name, data, type) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 const fname = ext => (P.name || 'proyecto').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 60) + '.' + ext;
-function exportJSON() { download(fname('json'), JSON.stringify({ app: 'Cronos Plan', version: 1, project: P }, null, 1), 'application/json'); }
+function exportJSON() { // incluye los registros del catálogo usados por el proyecto (para importarlo en otro equipo)
+  const used = k => catDB()[k].filter(x => P.tasks.some(t => t.rec && (t.rec[k] || []).some(y => y.c === x.c)));
+  download(fname('json'), JSON.stringify({ app: 'Cronos Plan', version: 1, project: P, catalog: { eq: used('eq'), pe: used('pe') } }, null, 1), 'application/json'); }
 function exportCSV() {
   const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const rows = [['EDT', 'Nombre', 'Nivel', 'Tipo', 'Inicio', 'Fin', 'Duración (días)', 'Avance %', 'Estado', 'Prioridad', 'Predecesoras', 'Holgura', 'Crítica', 'Costo total (BAC)', 'Inicio LB', 'Fin LB', 'Unidad', 'Cant. programada', 'Cant. ejecutada', 'Latitud (GMS)', 'Longitud (GMS)', 'Latitud (decimal)', 'Longitud (decimal)', 'Notas']];
@@ -1522,7 +1526,7 @@ function importFile(file) {
     try {
       const txt = String(rd.result); let p;
       if (/^\s*</.test(txt)) p = importMSP(txt);
-      else { const j = JSON.parse(txt); p = j.project || j; if (!p.tasks) throw new Error('Archivo sin tareas'); }
+      else { const j = JSON.parse(txt); p = j.project || j; if (!p.tasks) throw new Error('Archivo sin tareas'); if (j.catalog) catMigrate([], j.catalog); }
       p.id = uid(); if (DB.projects.some(x => x.name === p.name)) p.name += ' (importado)';
       p.workdays = p.workdays || [1, 2, 3, 4, 5]; p.resources = p.resources || []; p.holidays = p.holidays || []; p.zoom = p.zoom || 'week';
       DB.projects.push(p); openProject(p.id); toast(`Proyecto "${p.name}" importado`);
@@ -1556,142 +1560,200 @@ function importMSP(txt) {
   P = cur; if (cur) buildCal(); return p;
 }
 
-/* ---------- recursos: equipos y personal clave por tarea, calendario por turnos ---------- */
+/* ---------- recursos: equipos y personal clave por tarea, desde el catálogo global de CONFIGURACIÓN ---------- */
 const RC_EQ = [['TAL', 'Taladros', '#f97316'], ['GEO', 'Geofísica', '#8b5cf6'], ['INS', 'In situ', '#0ea5e9']];
 const RC_PE = [['ING', 'Ingeniero', '#0d9488'], ['INS', 'Inspector', '#e11d48'], ['OPE', 'Operador', '#64748b']];
 const RC_SH = [['D', 'Día', '06:00–18:00'], ['N', 'Noche', '18:00–06:00'], ['DN', 'Día+Noche', '24 h']];
 const rcShL = s => (RC_SH.find(x => x[0] === s) || RC_SH[0]);
 const rcKind = (kind, a) => (kind === 'eq' ? RC_EQ : RC_PE).find(x => x[0] === a) || ['', '', '#94a3b8'];
 const rcKey = (kind, c) => kind + ':' + c; // 'eq:INS-001' (equipo In situ) ≠ 'pe:INS-001' (Inspector)
+const rcShs = s => s === 'DN' ? ['D', 'N'] : [s === 'N' ? 'N' : 'D'];
 function normRec(t) { t.rec = t.rec || {}; t.rec.eq = t.rec.eq || []; t.rec.pe = t.rec.pe || []; return t.rec; }
 function rcCode(pref, raw) { // "5", "005", "TAL5", "tal-005" → "TAL-005"; null si no es válido
   const s = String(raw || '').trim().toUpperCase(), m = s.match(/^([A-Z]{3})?\s*-?\s*(\d{1,3})$/);
   if (!m || (m[1] && m[1] !== pref) || !(+m[2] > 0)) return null;
   return pref + '-' + String(+m[2]).padStart(3, '0');
 }
-function rcCatalog() { // recursos conocidos del proyecto (para autocompletar nombres)
-  const m = {}; T().forEach(t => { if (!t.rec) return; ['eq', 'pe'].forEach(k => (t.rec[k] || []).forEach(x => { if (x.n) m[rcKey(k, x.c)] = x.n; })); }); return m;
+// --- catálogo global (DB.cat), independiente de los proyectos ---
+function catDB() { const c = DB.cat = DB.cat || {}; c.eq = c.eq || []; c.pe = c.pe || []; return c; }
+const catFind = (kind, c) => catDB()[kind].find(x => x.c === c);
+const catName = (kind, c, fb) => { const x = catFind(kind, c); return x ? x.n : (fb || ''); };
+const catSort = kind => catDB()[kind].sort((p, q) => p.c.localeCompare(q.c));
+function catMigrate(projects, cat) { // incorpora al catálogo los recursos que estén en tareas (o en un catálogo importado) y aún no existan
+  const C = catDB(); let n = 0;
+  const add = (k, x) => { if (!x || !x.c) return; const o = C[k].find(y => y.c === x.c); if (!o) { C[k].push({ a: x.a || x.c.slice(0, 3), c: x.c, n: x.n || '', d: x.d || '' }); n++; } else if (!o.n && x.n) o.n = x.n; };
+  if (cat) ['eq', 'pe'].forEach(k => (cat[k] || []).forEach(x => add(k, x)));
+  (projects || DB.projects).forEach(p => (p.tasks || []).forEach(t => { if (t.rec) ['eq', 'pe'].forEach(k => (t.rec[k] || []).forEach(x => add(k, x))); }));
+  if (n) { catSort('eq'); catSort('pe'); } return n;
 }
+function catUses(kind, c) { let n = 0; DB.projects.forEach(p => p.tasks.forEach(t => { if (t.rec && (t.rec[kind] || []).some(x => x.c === c)) n++; })); return n; }
+// --- ocupación de todos los proyectos (caché; se invalida en cada guardado) ---
+let GOCC = null, GVER = 0;
+function rcTaskDays(t) { const r = R[t.id]; if (!r) return []; const a = startDay(r), b = endDay(r), out = []; for (let d = a; d <= b; d++) if (CAL.isWork(d) || (t.milestone && d === a)) out.push(d); return out; }
+function gOcc() {
+  if (GOCC && GOCC.v === GVER) return GOCC;
+  const cur = P, M = {}, prj = {};
+  DB.projects.forEach((q, qi) => { P = q; buildCal(); compute(); prj[q.id] = { id: q.id, name: q.name, col: RCOLORS[qi % RCOLORS.length] };
+    for (const t of q.tasks) { if (!t.rec || R[t.id].kids.length) continue; const days = rcTaskDays(t), w = R[t.id].wbs;
+      ['eq', 'pe'].forEach(kind => (t.rec[kind] || []).forEach(x => { const o = M[rcKey(kind, x.c)] = M[rcKey(kind, x.c)] || {};
+        days.forEach(d => rcShs(x.s).forEach(s => (o[d + s] = o[d + s] || []).push({ p: q.id, t: t.id, w, n: t.name, col: t.color })));
+      })); } });
+  P = cur; if (P) { buildCal(); compute(); }
+  return GOCC = { v: GVER, M, prj };
+}
+function rcBusy(kind, c, days, shs, self) { // [[día, asignaciones]] en que el recurso ya está ocupado fuera de 'self'
+  const o = gOcc().M[rcKey(kind, c)] || {}, hit = [];
+  days.forEach(d => { const v = shs.flatMap(s => o[d + s] || []).filter(e => !(self && e.p === self.p && e.t === self.t)); if (v.length) hit.push([d, v]); });
+  return hit;
+}
+const rcBusyTxt = (hit, G) => hit.slice(0, 12).map(([d, v]) => `${fmtD(d)}: ` + [...new Set(v.map(e => `${G.prj[e.p] ? G.prj[e.p].name : ''} › ${e.w} ${e.n}`))].join(' · ')).join('\n') + (hit.length > 12 ? `\n… y ${hit.length - 12} días más` : '');
 const rcShSel = (attr, v) => `<select class="in rcsh" ${attr} title="Turno">${RC_SH.map(([k, l, h]) => `<option value="${k}" ${v === k ? 'selected' : ''} title="${h}">${l}</option>`).join('')}</select>`;
-function rcRow(kind, x, i) {
-  const [, l, col] = rcKind(kind, x.a);
-  return `<div class="rcr"><code style="--c:${col}" title="${kind === 'eq' ? 'Equipo · ' : 'Categoría · '}${l}">${esc(x.c)}</code><input class="in" data-rcn="${kind}|${i}" value="${esc(x.n || '')}" placeholder="Nombre">${rcShSel(`data-rcs="${kind}|${i}"`, x.s)}<button class="x" data-rcx="${kind}|${i}" title="Quitar">✕</button></div>`;
+function rcRow(t, kind, x, i, days) {
+  const [, l, col] = rcKind(kind, x.a), G = gOcc(), hit = rcBusy(kind, x.c, days, rcShs(x.s), { p: P.id, t: t.id });
+  const it = catFind(kind, x.c), nm = it ? it.n : x.n;
+  return `<div class="rcr"><code style="--c:${col}" title="${kind === 'eq' ? 'Equipo · ' : 'Categoría · '}${l}">${esc(x.c)}</code><span class="rcnm" title="${esc(nm || '')}${it && it.d ? ' · ' + esc(it.d) : ''}"><span class="rcnt">${esc(nm || '(sin nombre)')}</span>${hit.length ? `<b class="rcbad" title="${esc('Cruce con otras asignaciones en el mismo turno:\n' + rcBusyTxt(hit, G))}">⚠ ${hit.length} d</b>` : ''}${it && it.off ? '<b class="rcbad off">inactivo</b>' : ''}</span>${rcShSel(`data-rcs="${kind}|${i}"`, x.s)}<button class="x" data-rcx="${kind}|${i}" title="Quitar">✕</button></div>`;
+}
+function rcPick(t, kind, a, days) { // selector de recursos del catálogo con su disponibilidad en los días de la tarea
+  const G = gOcc(), have = new Set(((t.rec || {})[kind] || []).map(x => x.c));
+  const its = catDB()[kind].filter(x => !x.off && !have.has(x.c) && (!a || x.a === a));
+  const opt = x => { const hit = rcBusy(kind, x.c, days, ['D', 'N'], { p: P.id, t: t.id });
+    return `<option value="${esc(x.c)}" title="${esc(hit.length ? rcBusyTxt(hit, G) : 'Libre en todos los días de la tarea')}">${esc(x.c)} · ${esc(x.n || '')} ${hit.length ? `— ocupado ${hit.length}/${days.length} d` : '— disponible'}</option>`; };
+  const body = a ? its.map(opt).join('') : RC_PE.map(([k, l]) => { const g = its.filter(x => x.a === k); return g.length ? `<optgroup label="${k} · ${l}">${g.map(opt).join('')}</optgroup>` : ''; }).join('');
+  return `<div class="rcr rcnew" data-rck="${kind}"><select class="in rcpick" data-rq="c"><option value="">${its.length ? 'Elegir del catálogo…' : 'Sin recursos disponibles en el catálogo'}</option>${body}</select>${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Asignar">+</button></div>`;
 }
 function rcSec(t, r) {
   if (r.kids.length) { // fase: resumen de los recursos de sus tareas
-    const eq = {}, pe = {}; const walk = id => { const rx = R[id]; if (rx.kids.length) return rx.kids.forEach(walk); const rc = rx.t.rec; if (!rc) return; (rc.eq || []).forEach(x => eq[x.c] = x.n); (rc.pe || []).forEach(x => pe[x.c] = x.n); };
+    const eq = {}, pe = {}; const walk = id => { const rx = R[id]; if (rx.kids.length) return rx.kids.forEach(walk); const rc = rx.t.rec; if (!rc) return; (rc.eq || []).forEach(x => eq[x.c] = catName('eq', x.c, x.n)); (rc.pe || []).forEach(x => pe[x.c] = catName('pe', x.c, x.n)); };
     walk(t.id); const li = o => Object.keys(o).sort().map(c => `<div class="li"><code>${esc(c)}</code><span>${esc(o[c] || '')}</span></div>`).join('');
     return Object.keys(eq).length + Object.keys(pe).length ? `${Object.keys(eq).length ? `<div class="fld"><label>Equipos en sus tareas</label><div class="lst rcl">${li(eq)}</div></div>` : ''}${Object.keys(pe).length ? `<div class="fld"><label>Personal clave en sus tareas</label><div class="lst rcl">${li(pe)}</div></div>` : ''}`
       : '<p style="color:var(--muted);font-size:12px;margin:0 0 10px">Los recursos se registran en cada tarea de la fase.</p>';
   }
-  const rc = t.rec || { eq: [], pe: [] }, cat = rcCatalog();
-  const dl = (id, kind, pref) => `<datalist id="${id}">${Object.entries(cat).filter(([k]) => k.startsWith(kind + ':' + (pref ? pref + '-' : ''))).map(([k, n]) => `<option value="${esc(n)}">${esc(k.slice(3))}</option>`).join('')}</datalist>`;
+  const rc = t.rec || { eq: [], pe: [] }, days = rcTaskDays(t);
   const eq = RC_EQ.map(([a, l, col]) => { const rows = (rc.eq || []).map((x, i) => [x, i]).filter(([x]) => x.a === a);
-    return `<div class="rcg"><div class="rcg-h"><i style="background:${col}"></i>${l}<small>código ${a}-###</small><span class="grow"></span><small>${rows.length || ''}</small></div>
-      ${rows.map(([x, i]) => rcRow('eq', x, i)).join('')}
-      <div class="rcr rcnew" data-rck="eq" data-rca="${a}"><div class="rcpre"><em>${a}-</em><input class="in" data-rq="c" inputmode="numeric" maxlength="7" placeholder="001" title="Número de 3 dígitos"></div><input class="in" data-rq="n" placeholder="Nombre del equipo" list="rcL-eq-${a}">${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Agregar">+</button></div>
-      ${dl('rcL-eq-' + a, 'eq', a)}</div>`; }).join('');
-  const pe = `<div class="rcg"><div class="rcg-h"><i style="background:#334155"></i>Personal clave<small>ING · INS · OPE + ###</small><span class="grow"></span><small>${(rc.pe || []).length || ''}</small></div>
-    ${(rc.pe || []).map((x, i) => rcRow('pe', x, i)).join('')}
-    <div class="rcr rcnew" data-rck="pe"><div class="rcpre"><select class="in" data-rq="a" title="Categoría">${RC_PE.map(([k, l]) => `<option value="${k}" title="${l}">${k}</option>`).join('')}</select><input class="in" data-rq="c" inputmode="numeric" maxlength="7" placeholder="001" title="Número de 3 dígitos"></div><input class="in" data-rq="n" placeholder="Nombre" list="rcL-pe">${rcShSel('data-rq="s"', 'D')}<button class="btn primary" data-rcadd title="Agregar">+</button></div>
-    ${dl('rcL-pe', 'pe', '')}<small style="color:var(--muted)">ING: Ingeniero · INS: Inspector · OPE: Operador</small></div>`;
+    return `<div class="rcg"><div class="rcg-h"><i style="background:${col}"></i>${l}<small>${a}-###</small><span class="grow"></span><small>${rows.length || ''}</small></div>
+      ${rows.map(([x, i]) => rcRow(t, 'eq', x, i, days)).join('')}${rcPick(t, 'eq', a, days).replace('data-rck="eq"', `data-rck="eq" data-rca="${a}"`)}</div>`; }).join('');
+  const pe = `<div class="rcg"><div class="rcg-h"><i style="background:#334155"></i>Personal clave<small>ING · INS · OPE</small><span class="grow"></span><small>${(rc.pe || []).length || ''}</small></div>
+    ${(rc.pe || []).map((x, i) => rcRow(t, 'pe', x, i, days)).join('')}${rcPick(t, 'pe', '', days)}</div>`;
   return `<div class="fld"><label>Equipos</label>${eq}</div><div class="fld"><label>Personal clave</label>${pe}</div>
-    <p style="color:var(--muted);font-size:11.5px;margin:0 0 10px">Turnos: Día 06:00–18:00 · Noche 18:00–06:00. Se asignan en los días laborables de la tarea; vea el módulo <a href="#" data-rcview>Recursos</a>.</p>`;
+    <p style="color:var(--muted);font-size:11.5px;margin:0 0 10px">Se asignan desde el catálogo de <b>Configuración</b> (<a href="#" data-rcview="cfgpe">Personal</a> · <a href="#" data-rcview="cfgeq">Equipos</a>), compartido por todos los proyectos. ⚠ = cruce con otra tarea o proyecto en el mismo turno. Turnos: Día 06:00–18:00 · Noche 18:00–06:00.</p>`;
 }
 function onRecDrawer(e, t) { // devuelve true si atendió el evento
   const el = e.target;
   if (e.type === 'click') {
-    if (el.closest('[data-rcview]')) { e.preventDefault(); setView('rcs'); return true; }
+    const v = el.closest('[data-rcview]'); if (v) { e.preventDefault(); setView(v.dataset.rcview); return true; }
     const x = el.closest('[data-rcx]'); if (x) { const [k, i] = x.dataset.rcx.split('|'); mutate(() => normRec(t)[k].splice(+i, 1)); return true; }
     if (el.closest('[data-rcadd]')) {
-      const row = el.closest('.rcnew'), kind = row.dataset.rck, a = kind === 'eq' ? row.dataset.rca : $('[data-rq="a"]', row).value, g = q => $(`[data-rq="${q}"]`, row).value;
-      const c = rcCode(a, g('c')); if (!c) { toast(`Código no válido: use ${a} seguido de un número de 3 dígitos (ej. ${a}-001)`); return true; }
-      if ((t.rec && t.rec[kind] || []).some(y => y.c === c)) { toast(`${c} ya está asignado a esta tarea`); return true; }
-      const n = g('n').trim() || rcCatalog()[rcKey(kind, c)] || '';
-      mutate(() => { normRec(t)[kind].push({ a, c, n, s: g('s') }); t.rec[kind].sort((p, q) => p.c.localeCompare(q.c)); });
-      toast(`${c} asignado`); return true;
+      const row = el.closest('.rcnew'), kind = row.dataset.rck, c = $('[data-rq="c"]', row).value, s = $('[data-rq="s"]', row).value, it = catFind(kind, c);
+      if (!it) { toast('Elija un recurso del catálogo (Configuración › ' + (kind === 'eq' ? 'Equipos' : 'Personal') + ')'); return true; }
+      const hit = rcBusy(kind, c, rcTaskDays(t), rcShs(s), null);
+      mutate(() => { normRec(t)[kind].push({ a: it.a, c, n: it.n, s }); t.rec[kind].sort((p, q) => p.c.localeCompare(q.c)); });
+      toast(hit.length ? `${c} asignado · ⚠ cruce en ${hit.length} día(s) con otras asignaciones` : `${c} asignado`); return true;
     }
     return false;
   }
   if (e.type !== 'change') return false;
-  if (el.dataset.rq && el.closest('.rcnew')) { // autocompletar código ↔ nombre desde el catálogo
-    const row = el.closest('.rcnew'), kind = row.dataset.rck, cat = rcCatalog(), cIn = $('[data-rq="c"]', row), nIn = $('[data-rq="n"]', row);
-    const a = kind === 'eq' ? row.dataset.rca : $('[data-rq="a"]', row).value;
-    if (el.dataset.rq === 'c' || el.dataset.rq === 'a') { const c = rcCode(a, cIn.value); if (c && cat[rcKey(kind, c)] && !nIn.value) nIn.value = cat[rcKey(kind, c)]; }
-    if (el.dataset.rq === 'n' && !cIn.value) { const hit = Object.entries(cat).find(([k, n]) => n === el.value && k.startsWith(kind + ':' + (kind === 'eq' ? a + '-' : ''))); if (hit) { const c = hit[0].slice(3); if (kind === 'pe') $('[data-rq="a"]', row).value = c.slice(0, 3); cIn.value = c.slice(4); } }
-    return true;
-  }
-  if (el.dataset.rcn) { const [k, i] = el.dataset.rcn.split('|'); mutate(() => { normRec(t)[k][+i].n = el.value.trim(); }); return true; }
+  if (el.dataset.rq && el.closest('.rcnew')) return true;
   if (el.dataset.rcs) { const [k, i] = el.dataset.rcs.split('|'); mutate(() => { normRec(t)[k][+i].s = el.value; }); return true; }
   return false;
 }
-// --- módulo Recursos: calendario por turnos ---
-function rcTaskDays(t) { const r = R[t.id]; if (!r) return []; const a = startDay(r), b = endDay(r), out = []; for (let d = a; d <= b; d++) if (CAL.isWork(d) || (t.milestone && d === a)) out.push(d); return out; }
-function rcData() { // recursos del proyecto con sus asignaciones día/turno
-  const M = new Map();
-  for (const t of T()) { if (!t.rec || R[t.id].kids.length) continue; const days = rcTaskDays(t);
-    ['eq', 'pe'].forEach(kind => (t.rec[kind] || []).forEach(x => { const k = rcKey(kind, x.c);
-      if (!M.has(k)) M.set(k, { k, kind, a: x.a, c: x.c, n: '', occ: {} }); const o = M.get(k); if (x.n) o.n = x.n;
-      const shs = x.s === 'DN' ? ['D', 'N'] : [x.s === 'N' ? 'N' : 'D'];
-      days.forEach(d => shs.forEach(s => (o.occ[d + s] = o.occ[d + s] || []).push(t.id))); })); }
-  return [...M.values()].sort((p, q) => p.c.localeCompare(q.c));
-}
+
+/* ---------- CONFIGURACIÓN · Personal / Equipos: catálogo, ocupación y disponibilidad entre proyectos ---------- */
 const monday = d => d - ((dow(d) + 6) % 7);
-function renderRecursos() {
-  const F = UI.rcF = Object.assign({ a: monday(todayDay()), n: 14, f: '' }, UI.rcF || {});
-  const all = rcData();
-  if (!UI.rcF0) { UI.rcF0 = 1; const first = Math.min(...all.flatMap(o => Object.keys(o.occ).map(k => +k.slice(0, -1)))); // abrir donde hay asignaciones
-    if (isFinite(first) && !all.some(o => Object.keys(o.occ).some(k => { const d = +k.slice(0, -1); return d >= F.a && d < F.a + F.n; }))) F.a = monday(first); }
-  const days = Array.from({ length: F.n }, (_, i) => F.a + i), tdy = todayDay();
-  const list = all.filter(o => !F.f || o.kind === F.f);
-  const PL = { ING: 'Ingenieros', INS: 'Inspectores', OPE: 'Operadores' };
-  const groups = [...(F.f === 'pe' ? [] : RC_EQ.map(([a, l, c]) => ['eq', a, `Equipos · ${l}`, c])), ...(F.f === 'eq' ? [] : RC_PE.map(([a, l, c]) => ['pe', a, `Personal clave · ${PL[a]}`, c]))];
-  let nTurn = 0, conf = [];
-  list.forEach(o => days.forEach(d => ['D', 'N'].forEach(s => { const v = o.occ[d + s]; if (v) { nTurn++; if (v.length > 1) conf.push([o, d, s, v]); } })));
-  const cell = (o, d, s) => { const v = o.occ[d + s], nw = !CAL.isWork(d); const cls = `c ${s === 'D' ? 'sd' : 'sn'}${nw ? ' nw' : ''}${d === tdy ? ' td' : ''}`;
-    if (!v) return `<td class="${cls}"></td>`; const t0 = byId(v[0]);
-    const ttl = `${o.c} · ${rcShL(s)[1]} ${rcShL(s)[2]} · ${fmtL(d)}\n` + v.map(id => `${R[id].wbs} ${byId(id).name}`).join('\n') + (v.length > 1 ? '\n⚠ Cruce: el recurso está en ' + v.length + ' tareas en el mismo turno' : '');
-    return `<td class="${cls}"><span class="rchip${v.length > 1 ? ' cf' : ''}" style="background:${v.length > 1 ? 'var(--crit)' : (t0.color || '#14b8a6')}" data-tid="${v[0]}" title="${esc(ttl)}">${v.length > 1 ? '!' + v.length : ''}</span></td>`; };
-  const body = groups.map(([kind, a, l, col]) => { const rs = list.filter(o => o.kind === kind && o.a === a); if (!rs.length) return '';
-    return `<tr class="rcgrp"><td class="rc-l" style="border-left:4px solid ${col}">${l} <small>(${a})</small></td><td colspan="${F.n * 2 + 1}"></td></tr>` + rs.map(o => {
-      const n = days.reduce((s, d) => s + (o.occ[d + 'D'] ? 1 : 0) + (o.occ[d + 'N'] ? 1 : 0), 0);
-      return `<tr><td class="rc-l"><b>${esc(o.c)}</b><span>${esc(o.n)}</span></td>${days.map(d => cell(o, d, 'D') + cell(o, d, 'N')).join('')}<td class="num rc-n">${n || ''}</td></tr>`; }).join(''); }).join('');
+const CFG_V = { cfgpe: 'pe', cfgeq: 'eq' };
+function cfgOpenTask(pid, tid) { if (P.id !== pid) openProject(pid); if (byId(tid)) _openDrawer(tid); }
+function renderCfg(kind) {
+  const F = UI.cfF = Object.assign({ a: monday(todayDay()), n: 14, ref: todayDay(), tab: 'cat', prj: '', only: '' }, UI.cfF || {});
+  const G = gOcc(), items = catDB()[kind], PE = kind === 'pe', groups = PE ? RC_PE : RC_EQ, tdy = todayDay();
+  const PL = { ING: 'Ingenieros', INS: 'Inspectores', OPE: 'Operadores', TAL: 'Taladros', GEO: 'Geofísica' };
+  const occ = x => G.M[rcKey(kind, x.c)] || {};
+  const ent = (x, d, s) => (occ(x)[d + s] || []).filter(e => !F.prj || e.p === F.prj);
+  const at = (x, d) => ['D', 'N'].map(s => [s, ent(x, d, s)]).filter(([, v]) => v.length);
+  const nextFree = x => { const o = occ(x); for (let d = F.ref; d < F.ref + 1100; d++) if (!o[d + 'D'] && !o[d + 'N']) return d; return null; };
+  const prjsOf = x => [...new Set(Object.entries(occ(x)).filter(([k]) => +k.slice(0, -1) >= F.ref).flatMap(([, v]) => v.map(e => e.p)))];
+  if (!UI.cfF0) { UI.cfF0 = 1; const ks = items.flatMap(x => Object.keys(occ(x)).map(k => +k.slice(0, -1))), first = ks.length ? Math.min(...ks.filter(d => d >= F.a).concat([Infinity])) : Infinity; // abrir donde hay asignaciones
+    if (isFinite(first) && !ks.some(d => d >= F.a && d < F.a + F.n)) F.a = monday(first); }
+  const days = Array.from({ length: F.n }, (_, i) => F.a + i), nw = d => dow(d) === 0 || dow(d) === 6;
+  const act = items.filter(x => !x.off), busy = act.filter(x => at(x, F.ref).length);
+  const conf = []; items.forEach(x => days.forEach(d => ['D', 'N'].forEach(s => { const v = ent(x, d, s); if (v.length > 1) conf.push([x, d, s, v]); })));
   const kpi = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
-  const seg = (k, v, l) => `<button data-rcf="${k}" data-v="${v}" class="${F[k] == v ? 'on' : ''}">${l}</button>`;
-  $('#main').innerHTML = `<div class="page rcs"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Recursos · ${esc(P.name)}</h2><span class="grow"></span>
-      <button class="btn" data-rcnav="-1" title="Período anterior">◀</button><button class="btn" data-rcnav="0">Hoy</button><button class="btn" data-rcnav="1" title="Período siguiente">▶</button>
-      <b style="min-width:190px;text-align:center">${fmtL(days[0])} – ${fmtL(days[days.length - 1])}</b>
-      <div class="seg">${seg('n', 7, '1 sem')}${seg('n', 14, '2 sem')}${seg('n', 28, '4 sem')}</div>
-      <div class="seg">${seg('f', '', 'Todos')}${seg('f', 'eq', 'Equipos')}${seg('f', 'pe', 'Personal')}</div>
-      <button class="btn primary" data-rccsv>Excel (CSV)</button></div>
+  const seg = (k, v, l) => `<button data-cff="${k}" data-v="${v}" class="${F[k] == v ? 'on' : ''}">${l}</button>`;
+  const pn = id => G.prj[id] ? G.prj[id].name : '';
+  const stateHtml = x => { if (x.off) return '<span class="cst off">Inactivo</span>'; const a = at(x, F.ref);
+    return a.length ? a.map(([s, v]) => `<span class="cst busy${v.length > 1 ? ' cf' : ''}" title="${esc(v.map(e => `${pn(e.p)} › ${e.w} ${e.n}`).join('\n'))}">${rcShL(s)[1]} · ${esc([...new Set(v.map(e => pn(e.p)))].join(', '))}${v.length > 1 ? ' ⚠' : ''}</span>`).join(' ') : '<span class="cst free">Disponible</span>'; };
+  let body = '';
+  if (F.tab === 'cat') {
+    body = groups.map(([a, l, col]) => { const rs = items.filter(x => x.a === a), used = new Set(rs.map(x => +x.c.slice(4))); let nx = 1; while (used.has(nx)) nx++;
+      return `<div class="cfg-g"><div class="cfg-gh"><i style="background:${col}"></i>${PE ? PL[a] : 'Equipos · ' + l} <small>(${a}-###)</small><span class="grow"></span><small>${rs.length} registrado${rs.length === 1 ? '' : 's'}</small></div>
+      <div class="wl-wrap"><table class="tbl cfgt"><thead><tr><th style="width:92px">Código</th><th>Nombre</th><th>${PE ? 'Cargo / especialidad / contacto' : 'Marca / modelo / serie'}</th><th>Estado al ${fmtD(F.ref)}</th><th style="width:110px">Libre desde</th><th>Proyectos (desde ${fmtD(F.ref)})</th><th style="width:56px" title="Disponible para asignar">Activo</th><th style="width:34px"></th></tr></thead><tbody>
+      ${rs.map(x => { const nf = x.off ? null : nextFree(x), pj = prjsOf(x);
+        return `<tr class="${x.off ? 'cfoff' : ''}"><td><code class="cfc" style="--c:${col}">${esc(x.c)}</code></td><td><input class="in" data-cn="${esc(x.c)}" value="${esc(x.n || '')}" placeholder="Nombre"></td><td><input class="in" data-cd="${esc(x.c)}" value="${esc(x.d || '')}" placeholder="${PE ? 'Ej. Ing. geotecnista · 300 000 0000' : 'Ej. CME-55 · serie 1234'}"></td>
+          <td>${stateHtml(x)}</td><td>${x.off ? '—' : nf === F.ref ? '<span style="color:#059669">Ya</span>' : nf != null ? fmtD(nf) : '—'}</td><td class="cfpj">${pj.map(id => `<span class="cpj" style="--c:${G.prj[id].col}">${esc(pn(id))}</span>`).join('') || '<small style="color:var(--muted)">Sin asignaciones</small>'}</td>
+          <td style="text-align:center"><input type="checkbox" data-coff="${esc(x.c)}" ${x.off ? '' : 'checked'}></td><td><button class="x" data-cx="${esc(x.c)}" title="Eliminar del catálogo">✕</button></td></tr>`; }).join('')}
+      <tr class="cfnew" data-ca="${a}"><td><div class="rcpre"><em>${a}-</em><input class="in" data-cq="c" inputmode="numeric" maxlength="7" value="${String(nx).padStart(3, '0')}" title="Número de 3 dígitos"></div></td><td><input class="in" data-cq="n" placeholder="Nombre ${PE ? 'de la persona' : 'del equipo'}"></td><td><input class="in" data-cq="d" placeholder="${PE ? 'Cargo / especialidad / contacto' : 'Marca / modelo / serie'}"></td><td colspan="5"><button class="btn primary" data-cadd>+ Agregar ${PE ? 'persona' : 'equipo'}</button></td></tr>
+      </tbody></table></div></div>`; }).join('');
+  } else {
+    const list = items.filter(x => { if (x.off && !days.some(d => at(x, d).length)) return false; const b = days.some(d => at(x, d).length); return !F.only || (F.only === 'busy' ? b : !b); });
+    const cell = (x, d, s) => { const v = ent(x, d, s), cls = `c ${s === 'D' ? 'sd' : 'sn'}${nw(d) ? ' nw' : ''}${d === tdy ? ' td' : ''}${d === F.ref ? ' cref' : ''}`;
+      if (!v.length) return `<td class="${cls}"></td>`; const e0 = v[0];
+      const ttl = `${x.c} · ${rcShL(s)[1]} ${rcShL(s)[2]} · ${fmtL(d)}\n` + v.map(e => `${pn(e.p)} › ${e.w} ${e.n}`).join('\n') + (v.length > 1 ? `\n⚠ Cruce: asignado a ${v.length} tareas en el mismo turno` : '');
+      return `<td class="${cls}"><span class="rchip${v.length > 1 ? ' cf' : ''}" style="background:${v.length > 1 ? 'var(--crit)' : G.prj[e0.p].col}" data-cpt="${e0.p}|${e0.t}" title="${esc(ttl)}">${v.length > 1 ? '!' + v.length : ''}</span></td>`; };
+    const rows = groups.map(([a, l, col]) => { const rs = list.filter(x => x.a === a); if (!rs.length) return '';
+      return `<tr class="rcgrp"><td class="rc-l" style="border-left:4px solid ${col}">${PE ? PL[a] : l} <small>(${a})</small></td><td colspan="${F.n * 2 + 2}"></td></tr>` + rs.map(x => {
+        const n = days.reduce((s, d) => s + (ent(x, d, 'D').length ? 1 : 0) + (ent(x, d, 'N').length ? 1 : 0), 0), dd = days.filter(d => at(x, d).length).length;
+        return `<tr><td class="rc-l"><b>${esc(x.c)}</b><span>${esc(x.n || '')}</span></td>${days.map(d => cell(x, d, 'D') + cell(x, d, 'N')).join('')}<td class="num rc-n">${n || ''}</td><td class="num rc-n" title="Días ocupados / días del período">${Math.round(dd / F.n * 100)}%</td></tr>`; }).join(''); }).join('');
+    body = `<div class="cfg-bar"><button class="btn" data-cfnav="-1" title="Período anterior">◀</button><button class="btn" data-cfnav="0">Hoy</button><button class="btn" data-cfnav="1" title="Período siguiente">▶</button>
+        <b style="min-width:190px;text-align:center">${fmtL(days[0])} – ${fmtL(days[days.length - 1])}</b>
+        <div class="seg">${seg('n', 7, '1 sem')}${seg('n', 14, '2 sem')}${seg('n', 28, '4 sem')}</div>
+        <div class="seg">${seg('only', '', 'Todos')}${seg('only', 'busy', 'Ocupados')}${seg('only', 'free', 'Disponibles')}</div></div>
+      <div class="rclg">${Object.values(G.prj).map(p => `<span><i style="background:${p.col};border-color:${p.col}"></i>${esc(p.name)}</span>`).join('')}<span><i style="background:var(--crit)"></i>Cruce</span><span><i class="sd"></i>D · Día</span><span><i class="sn"></i>N · Noche</span><span>Clic en una celda para abrir la tarea</span></div>
+      ${list.length ? `<div class="wl-wrap rcw"><table class="rct"><thead><tr><th rowspan="2" class="rc-l">${PE ? 'Persona' : 'Equipo'}</th>${days.map(d => { const [, m, dd] = ymd(d); return `<th colspan="2" class="dh${nw(d) ? ' nw' : ''}${d === tdy ? ' td' : ''}${dow(d) === 1 ? ' wk' : ''}">${DOWL[dow(d)]}<br>${dd}/${String(m + 1).padStart(2, '0')}</th>`; }).join('')}<th rowspan="2" class="num">Turnos</th><th rowspan="2" class="num">Ocup.</th></tr>
+        <tr>${days.map(d => `<th class="sh sd${nw(d) ? ' nw' : ''}">D</th><th class="sh sn${nw(d) ? ' nw' : ''}">N</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<div class="empty">${items.length ? 'Ningún registro coincide con el filtro.' : `Aún no hay ${PE ? 'personal' : 'equipos'} en el catálogo. Agréguelos en la pestaña <b>Catálogo</b>.`}</div>`}
+      ${conf.length ? `<h3 style="color:var(--crit)">Cruces de turno en el período</h3><div class="lst rccf">${conf.map(([x, d, s, v]) => `<div class="li"><b>${esc(x.c)}</b><span>${esc(x.n || '')} · ${fmtL(d)} · ${rcShL(s)[1]}</span><span class="grow"></span>${v.map(e => `<button class="link" data-cpt="${e.p}|${e.t}">${esc(pn(e.p))} › ${e.w} ${esc(e.n)}</button>`).join(' · ')}</div>`).join('')}</div>` : ''}`;
+  }
+  $('#main').innerHTML = `<div class="page rcs cfg"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Configuración · ${PE ? 'Personal' : 'Equipos'}</h2><span class="tag" style="background:#e0f2fe;color:#075985">Compartido por todos los proyectos</span><span class="grow"></span>
+      <div class="seg">${seg('tab', 'cat', 'Catálogo')}${seg('tab', 'occ', 'Ocupación')}</div>
+      <label class="chk" title="Fecha para ver estado y disponibilidad">Disponibilidad al <input class="in" type="date" data-cfref value="${iso(F.ref)}" style="width:140px"></label>
+      <select class="in" data-cfprj style="width:auto;max-width:220px" title="Filtrar ocupación por proyecto"><option value="">Todos los proyectos</option>${DB.projects.map(p => `<option value="${p.id}" ${F.prj === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <button class="btn primary" data-cfcsv>Excel (CSV)</button></div>
     <div class="kpis" style="margin-top:12px">
-      ${kpi('Equipos', all.filter(o => o.kind === 'eq').length, RC_EQ.map(([a]) => `${a} ${all.filter(o => o.kind === 'eq' && o.a === a).length}`).join(' · '))}
-      ${kpi('Personal clave', all.filter(o => o.kind === 'pe').length, RC_PE.map(([a]) => `${a} ${all.filter(o => o.kind === 'pe' && o.a === a).length}`).join(' · '))}
-      ${kpi('Turnos asignados', nTurn, 'recurso × turno en el período')}
-      ${kpi('Cruces de turno', conf.length, conf.length ? 'recurso en 2 o más tareas a la vez' : 'sin cruces en el período', conf.length ? 'var(--crit)' : '#059669')}
-    </div>
-    <div class="rclg"><span><i class="sd"></i>D · Día 06:00–18:00</span><span><i class="sn"></i>N · Noche 18:00–06:00</span><span><i style="background:var(--crit)"></i>Cruce (clic para ver)</span><span><i class="nwi"></i>No laborable</span><span>El color de cada celda es el de la tarea · clic para abrir sus detalles</span></div>
-    ${list.length ? `<div class="wl-wrap rcw"><table class="rct"><thead><tr><th rowspan="2" class="rc-l">Recurso</th>${days.map(d => { const [, m, dd] = ymd(d); return `<th colspan="2" class="dh${CAL.isWork(d) ? '' : ' nw'}${d === tdy ? ' td' : ''}${dow(d) === 1 ? ' wk' : ''}">${DOWL[dow(d)]}<br>${dd}/${String(m + 1).padStart(2, '0')}</th>`; }).join('')}<th rowspan="2" class="num">Turnos</th></tr>
-      <tr>${days.map(d => `<th class="sh sd${CAL.isWork(d) ? '' : ' nw'}">D</th><th class="sh sn${CAL.isWork(d) ? '' : ' nw'}">N</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`
-      : '<div class="empty">Aún no hay recursos asignados. Abra una tarea (doble clic en el Gantt) y registre equipos y personal clave en la sección <b>Recursos</b>.</div>'}
-    ${conf.length ? `<h3 style="color:var(--crit)">Cruces de turno en el período</h3><div class="lst rccf">${conf.map(([o, d, s, v]) => `<div class="li"><b>${esc(o.c)}</b><span>${fmtL(d)} · ${rcShL(s)[1]}</span><span class="grow"></span>${v.map(id => `<button class="link" data-tid="${id}">${R[id].wbs} ${esc(byId(id).name)}</button>`).join(' · ')}</div>`).join('')}</div>` : ''}
-  </div>`;
-  const m = $('#main'); m.oninput = null; m.onchange = null;
+      ${kpi(PE ? 'Personal registrado' : 'Equipos registrados', act.length, groups.map(([a]) => `${a} ${act.filter(x => x.a === a).length}`).join(' · ') + (items.length > act.length ? ` · ${items.length - act.length} inactivo(s)` : ''))}
+      ${kpi('Ocupados al ' + fmtD(F.ref), busy.length, act.length ? Math.round(busy.length / act.length * 100) + '% del activo' : '', '#c2410c')}
+      ${kpi('Disponibles al ' + fmtD(F.ref), act.length - busy.length, groups.map(([a]) => `${a} ${act.filter(x => x.a === a && !at(x, F.ref).length).length}`).join(' · '), '#059669')}
+      ${kpi('Cruces de turno', conf.length, conf.length ? 'en el período de Ocupación' : 'sin cruces en el período', conf.length ? 'var(--crit)' : '#059669')}
+    </div>${body}</div>`;
+  const m = $('#main'); m.oninput = null;
   m.onclick = e => {
-    const nv = e.target.closest('[data-rcnav]'); if (nv) { const k = +nv.dataset.rcnav; F.a = k ? F.a + k * (F.n === 28 ? 28 : 7) : monday(todayDay()); return renderRecursos(); }
-    const f = e.target.closest('[data-rcf]'); if (f) { F[f.dataset.rcf] = f.dataset.rcf === 'n' ? +f.dataset.v : f.dataset.v; return renderRecursos(); }
-    if (e.target.closest('[data-rccsv]')) return rcCSV();
-    const c = e.target.closest('[data-tid]'); if (c) openDrawer(c.dataset.tid);
+    const f = e.target.closest('[data-cff]'); if (f) { const k = f.dataset.cff; F[k] = k === 'n' ? +f.dataset.v : f.dataset.v; return renderCfg(kind); }
+    const nv = e.target.closest('[data-cfnav]'); if (nv) { const k = +nv.dataset.cfnav; F.a = k ? F.a + k * (F.n === 28 ? 28 : 7) : monday(todayDay()); return renderCfg(kind); }
+    if (e.target.closest('[data-cfcsv]')) return cfgCSV(kind);
+    const pt = e.target.closest('[data-cpt]'); if (pt) { const [p, t] = pt.dataset.cpt.split('|'); return cfgOpenTask(p, t); }
+    const x = e.target.closest('[data-cx]'); if (x) { const c = x.dataset.cx, n = catUses(kind, c);
+      if (n) return toast(`No se puede eliminar ${c}: está asignado en ${n} tarea(s). Desmarque "Activo" para que no se ofrezca en nuevas asignaciones.`);
+      if (!confirm(`¿Eliminar ${c} del catálogo?`)) return; DB.cat[kind] = items.filter(y => y.c !== c); save(); return renderCfg(kind); }
+    if (e.target.closest('[data-cadd]')) { const row = e.target.closest('.cfnew'), a = row.dataset.ca, g = q => $(`[data-cq="${q}"]`, row).value.trim();
+      const c = rcCode(a, g('c')); if (!c) return toast(`Código no válido: use un número de 3 dígitos (ej. ${a}-001)`);
+      if (catFind(kind, c)) return toast(`${c} ya existe en el catálogo`);
+      if (!g('n')) return toast('Escriba el nombre');
+      items.push({ a, c, n: g('n'), d: g('d') }); catSort(kind); save(); toast(`${c} agregado al catálogo`); return renderCfg(kind); }
   };
+  m.onchange = e => { const el = e.target;
+    if (el.dataset.cfref != null) { const d = toDay(el.value); if (d != null) { F.ref = d; if (d < F.a || d >= F.a + F.n) F.a = monday(d); } return renderCfg(kind); }
+    if (el.dataset.cfprj != null) { F.prj = el.value; return renderCfg(kind); }
+    const k = el.dataset.cn || el.dataset.cd || el.dataset.coff; if (!k) return; const it = catFind(kind, k); if (!it) return;
+    if (el.dataset.cn) { it.n = el.value.trim(); DB.projects.forEach(p => p.tasks.forEach(t => ((t.rec || {})[kind] || []).forEach(x => { if (x.c === k) x.n = it.n; }))); }
+    else if (el.dataset.cd) it.d = el.value.trim(); else it.off = !el.checked;
+    save(); if (el.dataset.coff) renderCfg(kind); };
 }
-function rcCSV() {
-  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const lines = [['Fecha', 'Turno', 'Horario', 'Tipo', 'Área / Categoría', 'Código', 'Nombre', 'EDT', 'Tarea', 'Cruce']];
-  rcData().forEach(o => Object.keys(o.occ).sort().forEach(ks => { const d = +ks.slice(0, -1), s = ks.slice(-1), v = o.occ[ks];
-    v.forEach(id => lines.push([fmtD(d), rcShL(s)[1], rcShL(s)[2], o.kind === 'eq' ? 'Equipo' : 'Personal clave', rcKind(o.kind, o.a)[1], o.c, o.n, R[id].wbs, byId(id).name, v.length > 1 ? 'Sí' : ''])); }));
-  if (lines.length < 2) return toast('No hay recursos asignados');
-  lines.splice(1, lines.length - 1, ...lines.slice(1).sort((p, r) => toDay(p[0]) - toDay(r[0]) || p[1].localeCompare(r[1]) || p[5].localeCompare(r[5])));
-  download(fname('csv').replace(/\.csv$/, ' - recursos por turno.csv'), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+function cfgCSV(kind) {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }, G = gOcc(), F = UI.cfF;
+  const lines = [['Fecha', 'Turno', 'Horario', 'Área / Categoría', 'Código', 'Nombre', 'Detalle', 'Proyecto', 'EDT', 'Tarea', 'Cruce']], rows = [];
+  catDB()[kind].forEach(x => Object.entries(G.M[rcKey(kind, x.c)] || {}).forEach(([ks, v]) => { const d = +ks.slice(0, -1), s = ks.slice(-1);
+    v.filter(e => !F.prj || e.p === F.prj).forEach(e => rows.push([d, s, x, e, v.length > 1])); }));
+  if (!rows.length) return toast('No hay asignaciones para exportar');
+  rows.sort((p, r) => p[0] - r[0] || p[1].localeCompare(r[1]) || p[2].c.localeCompare(r[2].c));
+  rows.forEach(([d, s, x, e, cf]) => lines.push([fmtD(d), rcShL(s)[1], rcShL(s)[2], rcKind(kind, x.a)[1], x.c, x.n, x.d, G.prj[e.p].name, e.w, e.n, cf ? 'Sí' : '']));
+  download(`Cronos Plan - ocupación de ${kind === 'pe' ? 'personal' : 'equipos'}.csv`, '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 
 /* ---------- localización geográfica (GMS) y módulo GeoEspacial ---------- */
@@ -1925,7 +1987,7 @@ function onKey(e) {
 function applySide() { const s = $('#tabs'); s.style.width = UI.sideW + '%'; s.classList.toggle('mini', s.getBoundingClientRect().width < 120); }
 /* ---------- arranque ---------- */
 function init() {
-  DB = load(); Object.assign(UI, DB.ui || {}); if (!(DB.ui || {}).q) UI.gridW = Math.max(UI.gridW, 980);
+  DB = load(); catMigrate(); Object.assign(UI, DB.ui || {}); if (!(DB.ui || {}).q) UI.gridW = Math.max(UI.gridW, 980);
   $('#tabs').onclick = e => {
     const inc = e.target.closest('[data-inc]'); if (inc && e.type !== 'click') return;
     if (inc) { e.stopPropagation(); let s2 = inAll(); s2 = inc.checked ? [...new Set([...s2, inc.dataset.inc])] : s2.filter(x => x !== inc.dataset.inc);
