@@ -221,7 +221,7 @@ function load() {
 let saveT;
 function save() {
   GVER++; if (DB.projects) catMigrate();
-  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, geoCol: UI.geoCol, repAdv: UI.repAdv, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, cvw: UI.cvw, ceac: UI.ceac, carea: UI.carea, cgr: UI.cgr, cser: UI.cser, geoCol: UI.geoCol, repAdv: UI.repAdv, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
@@ -869,7 +869,7 @@ function onDrawer(e) {
     return mutate(() => { if (k === 'status') { t.status = v; if (stDone(v) && t.progress < 100) setProgress(t, 100); } else if (k === 'cost') t.cost = +v || 0; else if (k === 'qp') { t.qp = Math.max(0, +v || 0); syncQtyProgress(t); } else t[k] = v; });
   }
   if (el.dataset.geo) return onGeoInput(t, el);
-  if (el.dataset.cc) return mutate(() => { normCosts(t); const it = t.costs.find(x => x.cat === el.dataset.cc); if (it) it[el.dataset.cf] = Math.max(0, parseM(el.value)); });
+  if (el.dataset.cc) return mutate(() => { normCosts(t); const it = t.costs.find(x => x.cat === el.dataset.cc); if (it) it[el.dataset.cf] = Math.max(0, parseM(el.value)); if (el.dataset.cf === 'ac') logAC(t); });
   if (el.dataset.bi != null) return mutate(() => { normCosts(t); const x = t.cobros[+el.dataset.bi]; if (!x) return; if (el.dataset.bf === 'd') x.d = toDay(el.value) ?? x.d; else x.v = Math.max(0, parseM(el.value)); });
   if (el.dataset.dt != null) return mutate(() => { t.deps[+el.dataset.dt].type = el.value; });
   if (el.dataset.dl != null) return mutate(() => { t.deps[+el.dataset.dl].lag = parseInt(el.value) || 0; });
@@ -1664,7 +1664,23 @@ const fmtM = v => (Math.round((+v || 0) * 100) / 100).toLocaleString('es-CO');
 const parseM = s => { s = String(s).replace(/[^\d,.-]/g, ''); if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/[.,]/g, ''); return parseFloat(s) || 0; };
 const itAC = it => it.ac != null ? +it.ac || 0 : +it.real || 0;
 function planFrac(t, cut) { const r = R[t.id], d = r.ef - r.es; return d > 0 ? clamp((wi(cut + 1) - r.es) / d, 0, 1) : (wi(cut + 1) > r.es ? 1 : 0); }
-function itemEVM(t, it, cut) { const bac = itBAC(it); return { bac, pv: bac * planFrac(t, cut), ev: bac * (t.progress || 0) / 100, ac: itAC(it) }; }
+function itemEVM(t, it, cut) { const bac = itBAC(it); return { bac, pv: bac * planFrac(t, cut), ev: bac * progAt(t, cut) / 100, ac: acAt(t, it.cat, cut) }; }
+// historial: % de avance de una tarea hoja en el día D (registros de cantidad o de avance; sin registros, estimación lineal)
+function progAt(t, D) {
+  const td = todayDay(); if (D >= td) return t.progress || 0;
+  if (+t.qp > 0 && (t.log || []).length) return clamp(t.log.reduce((s, x) => s + (x.d <= D ? +x.q : 0), 0) / t.qp, 0, 1) * 100;
+  const pl = t.plog || []; if (pl.length) { let p = 0; for (const x of pl) { if (x.d <= D) p = x.p; else break; } return p; }
+  if (!t.progress || !R[t.id]) return 0; const a = startDay(R[t.id]), b = Math.min(Math.max(endDay(R[t.id]), a), td); if (D < a) return 0;
+  return b > a ? t.progress * clamp((D - a + 1) / (b - a + 1), 0, 1) : t.progress;
+}
+// historial: costo real (AC) de una categoría en el día D (t.alog = [{d, a:{cat: valor acumulado}}])
+function acAt(t, c, D) {
+  const td = todayDay(), it = (t.costs || []).find(x => x.cat === c), cur = it ? itAC(it) : 0; if (D >= td || !cur && !(t.alog || []).length) return D >= td ? cur : 0;
+  const L = t.alog || []; let v = null; for (const x of L) { if (x.d <= D) v = x.a[c] || 0; else break; } if (v != null) return v;
+  const ref = L.length ? { d: L[0].d, v: L[0].a[c] || 0 } : { d: td, v: cur }; if (!ref.v) return 0;
+  const p1 = progAt(t, ref.d), p0 = progAt(t, D); return p1 > 0 ? ref.v * clamp(p0 / p1, 0, 1) : 0;
+}
+function logAC(t) { const d = todayDay(), a = {}; (t.costs || []).forEach(it => { if (it.cat !== 'ing') a[it.cat] = itAC(it); }); t.alog = (t.alog || []).filter(x => x.d !== d); t.alog.push({ d, a }); t.alog.sort((x, y) => x.d - y.d); }
 // una sola fila fija por categoría de costo; los ingresos se registran como cobros {d: fecha, v: valor}
 function normCosts(t) {
   const cs = t.costs || [];
@@ -1674,11 +1690,11 @@ function normCosts(t) {
     const x = m[it.cat]; if (x) { x.bac += itBAC(it); x.ac += itAC(it); } }
   t.costs = COSTC.map(([k]) => m[k]); t.cobros = t.cobros || [];
 }
-const facOf = t => (t.cobros || []).reduce((s, x) => s + (+x.v || 0), 0);
+const facOf = (t, cut) => (t.cobros || []).reduce((s, x) => s + (cut == null || cut >= todayDay() || x.d == null || x.d <= cut ? +x.v || 0 : 0), 0);
 function costTot(id, cut = cutDay()) { // PV, EV, AC y BAC por categoría y total de costos; facturación (cobros) y resultado = facturación − AC
   const r = R[id], z = () => ({ bac: 0, pv: 0, ev: 0, ac: 0 }), o = Object.assign(z(), { cat: {}, fac: 0, res: 0 }); CCATS.forEach(([k]) => o.cat[k] = z());
   if (!r) return o;
-  const add = t => { (t.costs || []).forEach(it => { const c = o.cat[it.cat]; if (!c || it.cat === 'ing') return; const v = itemEVM(t, it, cut); for (const k in v) { c[k] += v[k]; o[k] += v[k]; } }); o.fac += facOf(t); };
+  const add = t => { (t.costs || []).forEach(it => { const c = o.cat[it.cat]; if (!c || it.cat === 'ing') return; const v = itemEVM(t, it, cut); for (const k in v) { c[k] += v[k]; o[k] += v[k]; } }); o.fac += facOf(t, cut); };
   const walk = x => { const rx = R[x]; if (!rx) return; if (rx.kids.length) rx.kids.forEach(walk); else add(rx.t); };
   walk(id); o.res = o.fac - o.ac; return o;
 }
@@ -1702,8 +1718,8 @@ function costCtl(t, r) { // ejecución: AC, PV, EV por categoría, cobros y resu
   const k = costTot(t.id, cut);
   const cats = COSTC.map(([c, l, col]) => { const v = itemEVM(t, cItem(t, c), cut);
     return `<div class="ccat"><div class="ccat-h"><i style="background:${col}"></i>${l}<span class="grow"></span><small>BAC ${money(v.bac)}</small></div>
-      <div class="citem"><div class="cgrid">${cCalc('BAC · Costo total', 'ver Configuración inicial', v.bac)}${cField(c, 'ac', 'AC · Costo real', 'gasto registrado', v.ac)}
-        ${cCalc('PV · Valor planificado', `BAC × ${Math.round(planFrac(t, cut) * 100)}% programado`, v.pv)}${cCalc('EV · Valor ganado', `BAC × ${t.progress}% de avance`, v.ev)}</div>
+      <div class="citem"><div class="cgrid">${cCalc('BAC · Costo total', 'ver Configuración inicial', v.bac)}${cField(c, 'ac', 'AC · Costo real', 'acumulado a hoy', itAC(cItem(t, c)))}
+        ${cCalc('PV · Valor planificado', `BAC × ${Math.round(planFrac(t, cut) * 100)}% programado`, v.pv)}${cCalc('EV · Valor ganado', `BAC × ${Math.round(progAt(t, cut))}% de avance`, v.ev)}</div>
       <div class="csum"><span>CV <b style="color:${cVar(v.ev - v.ac)}">${money(v.ev - v.ac)}</b></span><span>SV <b style="color:${cVar(v.ev - v.pv)}">${money(v.ev - v.pv)}</b></span></div></div></div>`; }).join('');
   const cb = t.cobros || [];
   const ing = `<div class="ccat"><div class="ccat-h"><i style="background:#10b981"></i>Ingresos · facturación<span class="grow"></span><small>${money(k.fac)}</small></div>
@@ -1714,57 +1730,315 @@ function costCtl(t, r) { // ejecución: AC, PV, EV por categoría, cobros y resu
 }
 function cutInput() { return `<label style="display:flex;align-items:center;gap:6px;color:var(--muted)">Fecha de corte <input class="in" type="date" data-cut value="${iso(cutDay())}" style="width:150px"></label>${P.cut ? '<button class="link" data-cutreset>Hoy</button>' : ''}`; }
 function onCutChange(e) { const el = e.target; if (el.dataset && el.dataset.cut != null) { P.cut = el.value || null; if (P.cut && toDay(P.cut) === todayDay()) P.cut = null; save(); render(); return true; } return false; }
-function renderCosts() {
-  const roots = T().filter(t => !t.parent), cut = cutDay(), z = () => ({ bac: 0, pv: 0, ev: 0, ac: 0 }), tot = Object.assign(z(), { cat: {}, fac: 0, res: 0 }); CCATS.forEach(([k]) => tot.cat[k] = z());
+/* ---------- módulo Costos: valor ganado (EVM) con tendencias y pronósticos ---------- */
+const EACM = [['cpi', 'BAC / CPI', 'Típico: el desempeño de costos actual se mantiene hasta el final'],
+  ['cs', 'AC + (BAC − EV) / (CPI × SPI)', 'Costo y plazo: el atraso también encarece el trabajo restante'],
+  ['atip', 'AC + (BAC − EV)', 'Atípico: lo restante se ejecuta según el presupuesto']];
+const CVWS = [['res', 'Resumen y pronóstico'], ['ten', 'Tendencias'], ['det', 'Categorías y fases']];
+const EVC = { pv: '#0d9488', pb: '#94a3b8', ev: '#3b82f6', ac: '#f97316', fc: '#e11d48', fac: '#10b981' };
+const CSER = [['pv', 'PV planificado'], ['pb', 'PV línea base'], ['ev', 'EV ganado'], ['ac', 'AC real'], ['fc', 'Pronóstico'], ['fac', 'Facturación']];
+function eacOf(k, m) { const cpi = k.ac > 0 ? k.ev / k.ac : null, spi = k.pv > 0 ? k.ev / k.pv : null, rest = Math.max(0, k.bac - k.ev);
+  if (m === 'atip') return k.ac + rest;
+  if (!cpi) return k.ac + rest;
+  if (m === 'cs') return spi ? k.ac + rest / (cpi * spi) : k.bac / cpi;
+  return k.bac / cpi; }
+const mAx = v => { const a = Math.abs(v), f = (x, n) => (Math.round(x * n) / n).toLocaleString('es-CO');
+  return a >= 1e9 ? f(v / 1e9, 10) + ' MM' : a >= 1e6 ? f(v / 1e6, 10) + ' M' : a >= 1e3 ? f(v / 1e3, 1) + ' k' : f(v, 100); };
+const fI2 = v => v == null || !isFinite(v) ? '—' : v.toFixed(2);
+// índice: verde ≥ 1, ámbar 0,90–1, rojo < 0,90 (TCPI al revés: menor es mejor)
+const cI3 = (v, inv) => v == null || !isFinite(v) ? '' : inv ? (v > 1.1 ? 'var(--crit)' : v > 1 ? '#d97706' : '#059669') : (v < 0.9 ? 'var(--crit)' : v < 1 ? '#d97706' : '#059669');
+
+/* --- gráficos SVG --- */
+const CH = {}; // datos de cada gráfico para la información al pasar el cursor
+function cChart(id, o) { // líneas por fecha · o = { a, b, H, lo, hi, fy, ft, ser:[{l,c,pts:[[d,v]],dash,w,area,dot}], refs:[{v,l,c}], vlines:[{d,l,c}], band:[lo,hi] }
+  const W = o.W || 1000, H = o.H || 280, L0 = 74, Rr = 16, Tp = 14, B = 28, w = W - L0 - Rr, h = H - Tp - B;
+  const vals = o.ser.flatMap(s => s.pts.map(p => p[1])).concat((o.refs || []).map(r => r.v)).filter(v => v != null && isFinite(v));
+  let lo = o.lo ?? Math.min(0, ...vals), hi = o.hi ?? Math.max(1e-9, ...vals);
+  if (o.lo == null && lo < 0) lo *= 1.1; if (o.hi == null) hi = hi + (hi - lo) * 0.08; if (hi - lo < 1e-9) hi = lo + 1;
+  const a = o.a, b = Math.max(o.b, o.a + 1), X = d => L0 + (d - a) / (b - a) * w, Y = v => Tp + h - (clamp(v, lo, hi) - lo) / (hi - lo) * h, fy = o.fy || mAx;
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) / 4 * i; g += `<line x1="${L0}" x2="${L0 + w}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text x="${L0 - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${fy(v)}</text>`; }
+  const span = b - a, unit = span > 900 ? 'quarter' : span > 100 ? 'month' : 'week'; let n = 0; for (let d = unitNext(a, unit); d <= b; d = unitNext(d, unit)) n++;
+  const every = Math.max(1, Math.ceil(n / 12));
+  for (let d = unitNext(a, unit), i = 0; d <= b; d = unitNext(d, unit), i++) { if (i % every) continue; const [y, mo, dd] = ymd(d);
+    g += `<line x1="${X(d)}" x2="${X(d)}" y1="${Tp + h}" y2="${Tp + h + 4}" style="stroke:var(--muted)"/><text x="${X(d)}" y="${Tp + h + 17}" text-anchor="middle" font-size="11" style="fill:var(--muted)">${unit === 'week' ? dd + ' ' + MONTHS[mo] : MONTHS[mo] + ' ' + String(y).slice(2)}</text>`; }
+  if (o.band) g += `<rect x="${L0}" width="${w}" y="${Y(o.band[1])}" height="${Math.max(0, Y(o.band[0]) - Y(o.band[1]))}" fill="#10b981" opacity=".09"/>`;
+  (o.refs || []).forEach(r => { g += `<line x1="${L0}" x2="${L0 + w}" y1="${Y(r.v)}" y2="${Y(r.v)}" stroke="${r.c}" stroke-dasharray="${r.dash || '6 4'}"/>${r.l ? `<text x="${r.mid ? L0 + w * 0.45 : L0 + 4}" y="${Y(r.v) - 4}" font-size="11" fill="${r.c}">${r.l}</text>` : ''}`; });
+  (o.vlines || []).forEach(r => { if (r.d < a || r.d > b) return; g += `<line x1="${X(r.d)}" x2="${X(r.d)}" y1="${Tp}" y2="${Tp + h}" stroke="${r.c}" stroke-dasharray="4 3"/><text x="${X(r.d) + (r.left || X(r.d) > L0 + w * 0.82 ? -4 : 4)}" y="${Tp + 11 + (r.dy || 0)}" ${r.left || X(r.d) > L0 + w * 0.82 ? 'text-anchor="end"' : ''} font-size="11" fill="${r.c}">${r.l}</text>`; });
+  o.ser.forEach(s => { const p = s.pts.filter(q => q[1] != null && isFinite(q[1])); if (!p.length) return; const dd = 'M' + p.map(q => `${X(q[0]).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join('L');
+    if (s.area) g += `<path d="${dd}L${X(p[p.length - 1][0]).toFixed(1)} ${Y(Math.max(lo, 0)).toFixed(1)}L${X(p[0][0]).toFixed(1)} ${Y(Math.max(lo, 0)).toFixed(1)}Z" fill="${s.c}" opacity=".08"/>`;
+    g += `<path d="${dd}" fill="none" stroke="${s.c}" stroke-width="${s.w || 2.5}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''} stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (s.dot) { const q = p[p.length - 1]; g += `<circle cx="${X(q[0]).toFixed(1)}" cy="${Y(q[1]).toFixed(1)}" r="5" fill="${s.c}" stroke="#fff" stroke-width="1.5"/>`; } });
+  g += `<line class="cv-cur" x1="0" x2="0" y1="${Tp}" y2="${Tp + h}" style="stroke:var(--muted);display:none"/>`;
+  CH[id] = { W, a, b, L0, w, X, ser: o.ser.filter(s => !s.noTip), ft: o.ft || money };
+  return `<svg class="cv-ch" data-ch="${id}" viewBox="0 0 ${W} ${H}">${g}</svg>`;
+}
+function cvAt(pts, d) { // valor interpolado de una serie en el día d (null fuera de su rango)
+  const p = pts.filter(q => q[1] != null && isFinite(q[1])); if (!p.length || d < p[0][0] || d > p[p.length - 1][0]) return null;
+  for (let i = 1; i < p.length; i++) if (p[i][0] >= d) { const [d0, v0] = p[i - 1], [d1, v1] = p[i]; return d1 === d0 ? v1 : v0 + (v1 - v0) * (d - d0) / (d1 - d0); }
+  return p[p.length - 1][1]; }
+function chHover(root) {
+  root.querySelectorAll('svg[data-ch]').forEach(svg => { const C = CH[svg.dataset.ch]; if (!C) return; const cur = svg.querySelector('.cv-cur');
+    svg.onmousemove = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * C.W, d = Math.round(C.a + (x - C.L0) / C.w * (C.b - C.a));
+      if (d < C.a || d > C.b) { hideTip(); cur.style.display = 'none'; return; }
+      const ls = C.ser.map(s => { const v = cvAt(s.pts, d); return v == null ? null : `${s.l}: ${C.ft(v)}`; }).filter(Boolean);
+      cur.setAttribute('x1', C.X(d)); cur.setAttribute('x2', C.X(d)); cur.style.display = ''; tip(e, [fmtL(d), ...ls].join('\n')); };
+    svg.onmouseleave = () => { hideTip(); cur.style.display = 'none'; }; });
+}
+function cBars(cats, ser, H) { // barras agrupadas verticales · cats:[etiqueta], ser:[{l,c,v:[...]}]
+  const W = 1000, L0 = 74, Rr = 10, Tp = 12, B = 30, w = W - L0 - Rr, h = (H || 250) - Tp - B, all = ser.flatMap(s => s.v).filter(v => v != null);
+  let lo = Math.min(0, ...all), hi = Math.max(1e-9, ...all); hi += (hi - lo) * 0.08; if (lo < 0) lo -= (hi - lo) * 0.05;
+  const Y = v => Tp + h - (v - lo) / (hi - lo) * h, gw = w / Math.max(1, cats.length), bw = Math.max(2, gw * 0.78 / ser.length), every = Math.max(1, Math.ceil(cats.length / 14));
+  let g = ''; for (let i = 0; i <= 4; i++) { const v = lo + (hi - lo) / 4 * i; g += `<line x1="${L0}" x2="${L0 + w}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--line)"/><text x="${L0 - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" style="fill:var(--muted)">${mAx(v)}</text>`; }
+  cats.forEach((c, i) => { const x0 = L0 + gw * i + gw * 0.11;
+    ser.forEach((s, j) => { const v = s.v[i]; if (v == null) return; const y = Y(Math.max(v, 0)), y2 = Y(Math.min(v, 0));
+      g += `<rect x="${(x0 + bw * j).toFixed(1)}" y="${y.toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${Math.max(0.5, y2 - y).toFixed(1)}" rx="2" fill="${s.c}"><title>${esc(c)} · ${s.l}: ${money(v)}</title></rect>`; });
+    if (i % every === 0) g += `<text x="${(L0 + gw * i + gw / 2).toFixed(1)}" y="${Tp + h + 18}" text-anchor="middle" font-size="11" style="fill:var(--muted)">${esc(c)}</text>`; });
+  g += `<line x1="${L0}" x2="${L0 + w}" y1="${Y(0)}" y2="${Y(0)}" style="stroke:var(--muted)"/>`;
+  return `<svg class="cv-ch" viewBox="0 0 ${W} ${H || 250}">${g}</svg>`;
+}
+function cGauge(lbl, v, sub, inv) { // medidor semicircular de 0,50 a 1,50
+  const lo = 0.5, hi = 1.5, cx = 100, cy = 86, r = 66, ang = x => Math.PI * (1 - (clamp(x, lo, hi) - lo) / (hi - lo)), P2 = (x, rr) => [cx + rr * Math.cos(ang(x)), cy - rr * Math.sin(ang(x))];
+  const arc = (x0, x1, c) => { const [a0, b0] = P2(x0, r), [a1, b1] = P2(x1, r); return `<path d="M${a0.toFixed(1)} ${b0.toFixed(1)}A${r} ${r} 0 0 1 ${a1.toFixed(1)} ${b1.toFixed(1)}" fill="none" stroke="${c}" stroke-width="13"/>`; };
+  const z = inv ? [[0.5, 1, '#10b981'], [1, 1.1, '#f59e0b'], [1.1, 1.5, '#ef4444']] : [[0.5, 0.9, '#ef4444'], [0.9, 1, '#f59e0b'], [1, 1.5, '#10b981']];
+  const ok = v != null && isFinite(v), [nx, ny] = P2(ok ? v : 1, r - 16);
+  return `<div class="cv-g"><svg viewBox="0 0 200 120">${z.map(q => arc(...q)).join('')}<text x="${cx - r}" y="${cy + 16}" text-anchor="middle" font-size="10" style="fill:var(--muted)">0,5</text><text x="${cx}" y="${cy - r - 8}" text-anchor="middle" font-size="10" style="fill:var(--muted)">1,0</text><text x="${cx + r}" y="${cy + 16}" text-anchor="middle" font-size="10" style="fill:var(--muted)">1,5</text>
+    ${ok ? `<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" style="stroke:var(--text)" stroke-width="3" stroke-linecap="round"/>` : ''}<circle cx="${cx}" cy="${cy}" r="6" style="fill:var(--text)"/>
+    <text x="${cx}" y="${cy + 29}" text-anchor="middle" font-size="22" font-weight="700" fill="${ok ? cI3(v, inv) : '#94a3b8'}">${fI2(v)}</text></svg><b>${lbl}</b><small>${sub || ''}</small></div>`;
+}
+function cQuad(items) { // matriz SPI (x) vs CPI (y) por fase
+  const W = 560, H = 380, L0 = 46, Tp = 12, Rr = 12, B = 34, w = W - L0 - Rr, h = H - Tp - B, sv = items.flatMap(x => [x.spi, x.cpi]).filter(v => v != null);
+  const ext = Math.max(0.2, ...sv.map(v => Math.abs(v - 1) * 1.3)), lo = Math.max(0, 1 - ext), hi = 1 + ext, X = v => L0 + (clamp(v, lo, hi) - lo) / (hi - lo) * w, Y = v => Tp + h - (clamp(v, lo, hi) - lo) / (hi - lo) * h;
+  const mb = Math.max(1, ...items.map(x => x.bac));
+  let g = `<rect x="${X(1)}" y="${Tp}" width="${L0 + w - X(1)}" height="${Y(1) - Tp}" fill="#10b981" opacity=".08"/><rect x="${L0}" y="${Y(1)}" width="${X(1) - L0}" height="${Tp + h - Y(1)}" fill="#ef4444" opacity=".08"/>
+    <rect x="${L0}" y="${Tp}" width="${X(1) - L0}" height="${Y(1) - Tp}" fill="#f59e0b" opacity=".07"/><rect x="${X(1)}" y="${Y(1)}" width="${L0 + w - X(1)}" height="${Tp + h - Y(1)}" fill="#f59e0b" opacity=".07"/>
+    <rect x="${L0}" y="${Tp}" width="${w}" height="${h}" fill="none" style="stroke:var(--line)"/>
+    <line x1="${X(1)}" x2="${X(1)}" y1="${Tp}" y2="${Tp + h}" style="stroke:var(--muted)" stroke-dasharray="4 3"/><line x1="${L0}" x2="${L0 + w}" y1="${Y(1)}" y2="${Y(1)}" style="stroke:var(--muted)" stroke-dasharray="4 3"/>
+    <text x="${L0 + w - 6}" y="${Tp + 14}" text-anchor="end" font-size="11" fill="#059669">Adelantado · bajo presupuesto</text><text x="${L0 + 6}" y="${Tp + 14}" font-size="11" fill="#b45309">Atrasado · bajo presupuesto</text>
+    <text x="${L0 + w - 6}" y="${Tp + h - 6}" text-anchor="end" font-size="11" fill="#b45309">Adelantado · sobrecosto</text><text x="${L0 + 6}" y="${Tp + h - 6}" font-size="11" fill="#e11d48">Atrasado · sobrecosto</text>
+    <text x="${L0 + w / 2}" y="${H - 6}" text-anchor="middle" font-size="11" style="fill:var(--muted)">SPI · cronograma →</text><text x="12" y="${Tp + h / 2}" text-anchor="middle" font-size="11" style="fill:var(--muted)" transform="rotate(-90 12 ${Tp + h / 2})">CPI · costo →</text>`;
+  [lo, 1, hi].forEach(v => { g += `<text x="${X(v)}" y="${Tp + h + 14}" text-anchor="middle" font-size="10" style="fill:var(--muted)">${v.toFixed(2)}</text><text x="${L0 - 4}" y="${Y(v) + 3}" text-anchor="end" font-size="10" style="fill:var(--muted)">${v.toFixed(2)}</text>`; });
+  items.filter(x => x.spi != null && x.cpi != null).sort((p, q) => q.bac - p.bac).forEach(x => { const rr = 6 + 16 * Math.sqrt(x.bac / mb);
+    g += `<g class="cv-pt" data-id="${x.id}"><circle cx="${X(x.spi).toFixed(1)}" cy="${Y(x.cpi).toFixed(1)}" r="${rr.toFixed(1)}" fill="${x.c}" fill-opacity=".75" stroke="#fff" stroke-width="1.5"/><title>${esc(x.l)}\nSPI ${fI2(x.spi)} · CPI ${fI2(x.cpi)}\nBAC ${money(x.bac)}</title></g>
+      <text x="${(X(x.spi) + rr + 3).toFixed(1)}" y="${(Y(x.cpi) + 4).toFixed(1)}" font-size="11" font-weight="700" style="fill:var(--text2);pointer-events:none">${esc(x.s)}</text>`; });
+  return `<svg class="cv-ch" viewBox="0 0 ${W} ${H}" style="max-width:640px;margin:0 auto">${g}</svg>`;
+}
+
+/* --- cálculo EVM del alcance activo (P ya calculado) --- */
+function evmCalc(cut, m, gr) {
+  const td = todayDay(), ts = T(), roots = ts.filter(t => !t.parent), leaves = ts.filter(t => !R[t.id].kids.length);
+  const z = () => ({ bac: 0, pv: 0, ev: 0, ac: 0 }), tot = Object.assign(z(), { cat: {}, fac: 0, res: 0 }); CCATS.forEach(([k]) => tot.cat[k] = z());
   roots.forEach(t => { const k = costTot(t.id, cut); ['bac', 'pv', 'ev', 'ac', 'fac', 'res'].forEach(x => tot[x] += k[x]); CCATS.forEach(([c]) => { for (const f in tot.cat[c]) tot.cat[c][f] += k.cat[c][f]; }); });
-  const X = evmIdx(tot), kpi = (l, v, s, col) => `<div class="kpi"><div class="k">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${v}</div><div class="s">${s || ''}</div></div>`;
-  const rows = []; const walk = (id, lvl) => { const r = R[id], k = costTot(id, cut); if (lvl > 0 || r.kids.length || k.bac || k.fac || k.ac) rows.push([id, lvl, k]); if (!r.t.collapsedCost) r.kids.forEach(x => walk(x, lvl + 1)); };
-  roots.forEach(t => walk(t.id, 0));
-  const evRow = k => { const x = evmIdx(k); return `<td class="num">${money(k.bac)}</td><td class="num">${money(k.pv)}</td><td class="num">${money(k.ev)}</td><td class="num">${money(k.ac)}</td>
-    <td class="num" style="color:${cVar(x.cv)}">${money(x.cv)}</td><td class="num" style="color:${cVar(x.sv)}">${money(x.sv)}</td><td class="num" style="color:${cIdx(x.cpi)}">${fIdx(x.cpi)}</td><td class="num" style="color:${cIdx(x.spi)}">${fIdx(x.spi)}</td>`; };
-  const H = '<th class="num">BAC</th><th class="num">PV</th><th class="num">EV</th><th class="num">AC</th><th class="num">CV</th><th class="num">SV</th><th class="num">CPI</th><th class="num">SPI</th>';
-  $('#main').innerHTML = `<div class="page"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:4px 0">Costos · ${esc(P.name)}</h2><span class="grow"></span>${cutInput()}<button class="btn primary" data-ccsv>Excel (CSV)</button></div>
-    <div class="kpis" style="margin-top:12px">
-      ${kpi('Presupuesto (BAC)', money(tot.bac), 'costo total de las 6 categorías')}
-      ${kpi('Valor planificado (PV)', money(tot.pv), 'programado a la fecha de corte')}
-      ${kpi('Valor ganado (EV)', money(tot.ev), 'costo total × % de avance')}
-      ${kpi('Costo real (AC)', money(tot.ac), 'gasto registrado')}
-      ${kpi('CV = EV − AC', money(X.cv), X.cv < -0.5 ? 'Sobrecosto' : 'Dentro del presupuesto', cVar(X.cv))}
-      ${kpi('SV = EV − PV', money(X.sv), X.sv < -0.5 ? 'Retraso frente al plan' : 'A tiempo o adelantado', cVar(X.sv))}
-      ${kpi('CPI = EV / AC', fIdx(X.cpi), X.cpi == null ? 'sin costo real' : X.cpi < 1 ? 'Ineficiencia en costos' : 'Eficiente en costos', cIdx(X.cpi))}
-      ${kpi('SPI = EV / PV', fIdx(X.spi), X.spi == null ? 'sin valor planificado' : X.spi < 1 ? 'Avance más lento de lo previsto' : 'Avance según o mejor que el plan', cIdx(X.spi))}
-      ${kpi('Facturación', money(tot.fac), 'suma de cobros registrados')}
-      ${kpi('Resultado = Facturación − AC', money(tot.res), tot.res < -0.5 ? 'Pérdida en la ejecución' : 'Ganancia o equilibrio', cVar(tot.res))}
-    </div>
-    <h3>Por categoría</h3>
-    <div class="wl-wrap"><table class="tbl" style="width:100%"><thead><tr><th>Categoría</th>${H}</tr></thead><tbody>
-      ${COSTC.map(([k, l, col]) => `<tr><td><i class="cdot" style="background:${col}"></i>${l}</td>${evRow(tot.cat[k])}</tr>`).join('')}
-      <tr class="tot"><td>Total costos</td>${evRow(tot)}</tr>
-      <tr><td><i class="cdot" style="background:#10b981"></i>Ingresos · facturación</td><td colspan="3"></td><td class="num">${money(tot.fac)}</td><td colspan="4" style="color:var(--muted);font-size:12px">cobros registrados</td></tr>
-      <tr class="tot"><td>Resultado (facturación − AC)</td><td colspan="3"></td><td class="num" style="color:${cVar(tot.res)}">${money(tot.res)}</td><td colspan="4"></td></tr></tbody></table></div>
-    <h3>Por fase y tarea</h3>
-    ${rows.length ? `<div class="wl-wrap"><table class="tbl rtab" style="width:100%"><thead><tr><th>Tarea</th><th class="num">Avance</th>${H}<th class="num">Facturación</th><th class="num">Resultado</th></tr></thead><tbody>
-      ${rows.map(([id, lvl, k]) => { const r = R[id], sum = r.kids.length > 0;
-        return `<tr data-id="${id}" style="${sum ? 'font-weight:600;background:var(--hover)' : ''}"><td style="padding-left:${10 + lvl * 16}px">${sum ? `<span class="tog" data-ctog="${id}">${r.t.collapsedCost ? '▶' : '▼'}</span>` : ''}${r.wbs} ${esc(r.t.name)}</td><td class="num">${r.t.progress}%</td>${k.bac || k.ac ? evRow(k) : '<td colspan="8"></td>'}<td class="num">${k.fac ? money(k.fac) : ''}</td><td class="num" style="color:${cVar(k.res)}">${k.fac || k.ac ? money(k.res) : ''}</td></tr>`; }).join('')}
-      </tbody></table></div>` : '<div class="empty">Aún no hay costos. Abra una tarea (doble clic en el Gantt) y registre BAC, AC y cobros.</div>'}
-    <p style="color:var(--muted);font-size:12px">BAC: costo total registrado en la categoría · PV = BAC × % programado a la fecha de corte (según fechas y duración de la tarea) · EV = BAC × % de avance real · AC = costo real registrado · Resultado = facturación (cobros) − AC. Clic en una tarea para editar sus costos.</p></div>`;
-  const m = $('#main'); m.oninput = null; m.onchange = e => onCutChange(e);
-  m.onclick = e => {
+  const sum = D => { const k = { bac: 0, pv: 0, ev: 0, ac: 0, fac: 0 }; roots.forEach(t => { const x = costTot(t.id, D); for (const f in k) k[f] += x[f]; }); return k; };
+  const LB = leaves.map(t => ({ t, bac: (t.costs || []).reduce((s, it) => s + (it.cat === 'ing' ? 0 : itBAC(it)), 0) })).filter(x => x.bac > 0);
+  const BL = P.baseline && P.baseline.tasks && Object.keys(P.baseline.tasks).length ? P.baseline.tasks : null;
+  const pvD = D => LB.reduce((s, x) => s + x.bac * planFrac(x.t, D), 0);
+  const pbD = BL ? D => LB.reduce((s, x) => { const q = BL[x.t.id]; if (!q) return s + x.bac * planFrac(x.t, D); const es = wi(snap(q.s)), ef = wi(q.e + 1); return s + x.bac * (ef > es ? clamp((wi(D + 1) - es) / (ef - es), 0, 1) : (wi(D + 1) > es ? 1 : 0)); }, 0) : null;
+  let { a, b } = projSpan(); const b0 = b;
+  ts.forEach(t => { (t.cobros || []).forEach(c => { if (c.d != null && c.d <= cut) a = Math.min(a, c.d); }); });
+  // cronograma ganado (Earned Schedule): ES = momento en que el PV alcanzó el EV actual
+  const i0 = wi(a), PD = Math.max(1, wi(b0 + 1) - i0), AT = clamp(wi(cut + 1) - i0, 0, 1e6);
+  let ES = null; if (tot.bac > 0) { if (tot.ev >= tot.bac - 0.5) ES = PD; else { let prev = 0; ES = 0; for (let k = 1; k <= PD; k++) { const v = pvD(wd(i0 + k - 1)); if (v >= tot.ev) { ES = k - 1 + (v > prev ? (tot.ev - prev) / (v - prev) : 0); break; } prev = v; ES = k; } } }
+  const spit = ES != null && AT > 0 ? ES / AT : null, done = tot.bac > 0 && tot.ev >= tot.bac - 0.5;
+  const ieac = done ? null : spit && spit > 0.05 ? Math.max(Math.round(PD / spit), AT + 1) : null;
+  const fin = done ? null : ieac ? wd(i0 + ieac - 1) : b0, delay = fin != null ? wi(fin) - wi(b0) : null;
+  const eacs = {}; EACM.forEach(([k]) => eacs[k] = tot.bac > 0 ? eacOf(tot, k) : 0);
+  const eac = eacs[m], X = evmIdx(tot), etc = Math.max(0, eac - tot.ac), vac = tot.bac - eac;
+  const tcpi = tot.bac - tot.ac > 0 ? (tot.bac - tot.ev) / (tot.bac - tot.ac) : null, tcpiE = eac - tot.ac > 0 ? (tot.bac - tot.ev) / (eac - tot.ac) : null;
+  // curva S: PV completo, EV/AC/facturación hasta el corte y proyección al fin pronosticado
+  const end = Math.max(b0, cut, fin || b0), st = Math.max(1, Math.ceil((end - a + 1) / 160)), days = [];
+  for (let d = a - 1; d < end; d += st) days.push(d); days.push(end); if (!days.includes(cut) && cut > a - 1 && cut < end) days.push(cut); days.sort((p, q) => p - q);
+  const S = days.map(d => { const o = { d, pv: pvD(d), pb: pbD ? pbD(d) : null }; if (d <= cut) { const k = sum(d); o.ev = k.ev; o.ac = k.ac; o.fac = k.fac; } return o; });
+  // tendencias: semanal o mensual hasta el corte
+  const tp = []; let d0 = gr === 'm' ? dayOf(ymd(a)[0], ymd(a)[1] + 1, 1) - 1 : a + ((7 - dow(a)) % 7);
+  for (let d = d0; d < cut; d = gr === 'm' ? dayOf(ymd(d + 1)[0], ymd(d + 1)[1] + 1, 1) - 1 : d + 7) if (d >= a) tp.push(d); tp.push(cut);
+  const TR = tp.map(d => { const k = sum(d); k.pv = pvD(d); k.bac = tot.bac; const cpi = k.ac > 0 ? k.ev / k.ac : null, spi = k.pv > 0 ? k.ev / k.pv : null;
+    return { d, ...k, cpi, spi, cv: k.ev - k.ac, sv: k.ev - k.pv, eac: k.ac > 0 || k.ev > 0 ? eacOf(k, m) : null }; });
+  // períodos mensuales (valores del período y acumulados)
+  const PER = []; let prv = { pv: 0, ev: 0, ac: 0, fac: 0 };
+  for (let ms = dayOf(ymd(a)[0], ymd(a)[1], 1); ms <= Math.max(b0, cut); ms = unitNext(ms, 'month')) {
+    const me = unitNext(ms, 'month') - 1, past = ms <= cut, dd = Math.min(me, cut), k = past ? sum(dd) : null, pv = pvD(me);
+    const row = { ms, me, past, part: past && me > cut, pv, ppv: pv - prv.pv, ev: k ? k.ev : null, pev: k ? k.ev - prv.ev : null, ac: k ? k.ac : null, pac: k ? k.ac - prv.ac : null, fac: k ? k.fac : null, pfac: k ? k.fac - prv.fac : null };
+    if (k) { row.cpi = k.ac > 0 ? k.ev / k.ac : null; row.spi = pvD(dd) > 0 ? k.ev / pvD(dd) : null; row.eac = k.ac > 0 ? eacOf({ bac: tot.bac, pv: pvD(dd), ev: k.ev, ac: k.ac }, m) : null; prv = { pv, ev: k.ev, ac: k.ac, fac: k.fac }; } else prv.pv = pv;
+    PER.push(row); }
+  const est = leaves.filter(t => LB.some(x => x.t === t) && (t.progress > 0) && !((+t.qp > 0 && (t.log || []).length) || (t.plog || []).length)).length;
+  const noAlog = leaves.filter(t => (t.costs || []).some(it => it.cat !== 'ing' && itAC(it) > 0) && !(t.alog || []).length).length;
+  return { cut, td, m, roots, leaves, tot, X, a, b0, end, S, TR, PER, ES, AT, PD, spit, fin, delay, done, eacs, eac, etc, vac, tcpi, tcpiE, est, noAlog, hasBL: !!BL };
+}
+function cvRead(E) { // lectura automática de los indicadores
+  const k = E.tot, X = E.X, out = [], pc = v => dPct(v * 100);
+  if (!(k.bac > 0)) return ['Registre el presupuesto (BAC) por categoría en las tareas para calcular el valor ganado.'];
+  out.push(`Se ha ganado el <b>${pc(k.ev / k.bac)}</b> del presupuesto, frente a un <b>${pc(k.pv / k.bac)}</b> planificado a la fecha de corte, y se ha gastado el <b>${pc(k.ac / k.bac)}</b>.`);
+  if (X.cpi != null) out.push(`Por cada ${esc(P.currency || '$')} 1 gastado se obtienen <b style="color:${cI3(X.cpi)}">${esc(P.currency || '$')} ${X.cpi.toFixed(2)}</b> de valor ganado (CPI): ${X.cpi < 1 ? 'el trabajo está costando más de lo presupuestado.' : 'el trabajo se ejecuta dentro o por debajo del presupuesto.'}`);
+  else out.push('Aún no hay costo real (AC) registrado: el CPI y los pronósticos de costo usan el presupuesto.');
+  if (X.spi != null) out.push(`Se ha ejecutado el <b style="color:${cI3(X.spi)}">${pc(X.spi)}</b> del trabajo planificado a la fecha (SPI)${E.spit != null ? `; en tiempo, el avance equivale a ${(Math.round(E.ES * 10) / 10).toLocaleString('es-CO')} de ${E.AT} días laborables transcurridos (SPI(t) ${fI2(E.spit)})` : ''}.`);
+  if (k.ac > 0) out.push(`Si la tendencia continúa (${EACM.find(x => x[0] === E.m)[1]}), el proyecto costará <b>${money(E.eac)}</b>: ${E.vac < -0.5 ? `un <b style="color:var(--crit)">sobrecosto de ${money(-E.vac)}</b> (${pc(-E.vac / k.bac)} del BAC).` : `un <b style="color:#059669">ahorro de ${money(E.vac)}</b> frente al BAC.`}`);
+  if (E.done) out.push('El trabajo presupuestado está completo.');
+  else if (E.fin != null) out.push(`Fin pronosticado: <b>${fmtL(E.fin)}</b>${E.delay ? ` · <b style="color:${E.delay > 0 ? 'var(--crit)' : '#059669'}">${Math.abs(E.delay)} días laborables ${E.delay > 0 ? 'después' : 'antes'}</b> del fin programado (${fmtL(E.b0)})` : ', en la fecha programada'}.`);
+  if (E.tcpi != null && k.ac > 0) out.push(`Para terminar dentro del BAC, el trabajo restante debe ejecutarse con un CPI de <b style="color:${cI3(E.tcpi, 1)}">${E.tcpi.toFixed(2)}</b> (TCPI)${E.tcpi > 1.1 ? ': es poco probable; conviene revisar el presupuesto o aprobar un nuevo EAC.' : E.tcpi > 1 ? ': exige mejorar la eficiencia actual.' : ': alcanzable con el desempeño actual.'}`);
+  const tr = E.TR.filter(x => x.cpi != null); if (tr.length >= 3) { const c1 = tr[tr.length - 1].cpi, c0 = tr[Math.max(0, tr.length - 4)].cpi, dlt = c1 - c0; if (Math.abs(dlt) >= 0.02) out.push(`Tendencia del CPI en los últimos ${Math.min(3, tr.length - 1)} ${UI.cgr === 'm' ? 'meses' : 'cortes semanales'}: <b style="color:${dlt > 0 ? '#059669' : 'var(--crit)'}">${dlt > 0 ? 'mejorando' : 'empeorando'}</b> (${c0.toFixed(2)} → ${c1.toFixed(2)}).`); }
+  const wc = COSTC.map(([c, l]) => ({ l, cv: k.cat[c].ev - k.cat[c].ac, ac: k.cat[c].ac })).filter(x => x.ac > 0).sort((p, q) => p.cv - q.cv)[0];
+  if (wc && wc.cv < -0.5) out.push(`Mayor sobrecosto por categoría: <b>${esc(wc.l)}</b> (CV ${money(wc.cv)}).`);
+  if (E.est || E.noAlog) out.push(`<span style="color:var(--muted)">Precisión del historial: ${E.est ? `${E.est} tarea(s) sin registros de avance (su avance histórico se estima de forma lineal)` : ''}${E.est && E.noAlog ? ' y ' : ''}${E.noAlog ? `${E.noAlog} tarea(s) con AC registrado antes del historial de costos (se distribuye según su avance)` : ''}. Los nuevos registros quedan fechados automáticamente.</span>`);
+  return out;
+}
+function cvKpis(E) {
+  const k = E.tot, X = E.X, pc = (v, t) => t > 0 ? dPct(v / t * 100) : '—';
+  return `<div class="cv-sec">Desempeño al corte · ${fmtL(E.cut)}</div><div class="kpis">
+      ${dK('Presupuesto (BAC)', money(k.bac), 'costo total de las 6 categorías')}
+      ${dK('Valor planificado (PV)', money(k.pv), `${pc(k.pv, k.bac)} del BAC programado`)}
+      ${dK('Valor ganado (EV)', money(k.ev), `${pc(k.ev, k.bac)} completado`)}
+      ${dK('Costo real (AC)', money(k.ac), `${pc(k.ac, k.bac)} del BAC gastado`)}
+      ${dK('CV = EV − AC', money(X.cv), X.cv < -0.5 ? 'Sobrecosto' : 'Dentro del presupuesto', cVar(X.cv))}
+      ${dK('SV = EV − PV', money(X.sv), X.sv < -0.5 ? 'Retraso frente al plan' : 'A tiempo o adelantado', cVar(X.sv))}
+      ${dK('CPI = EV / AC', fI2(X.cpi), X.cpi == null ? 'sin costo real' : X.cpi < 1 ? 'Ineficiencia en costos' : 'Eficiente en costos', cI3(X.cpi))}
+      ${dK('SPI = EV / PV', fI2(X.spi), X.spi == null ? 'sin valor planificado' : X.spi < 1 ? 'Avance más lento de lo previsto' : 'Según o mejor que el plan', cI3(X.spi))}
+    </div><div class="cv-sec">Pronóstico al cierre · ${esc(EACM.find(x => x[0] === E.m)[1])}</div><div class="kpis">
+      ${dK('Estimado al terminar (EAC)', money(E.eac), k.bac ? `${dPct(E.eac / k.bac * 100)} del BAC` : '', E.eac > k.bac + 0.5 ? 'var(--crit)' : '')}
+      ${dK('Por gastar (ETC)', money(E.etc), 'EAC − AC')}
+      ${dK('Variación al terminar (VAC)', money(E.vac), E.vac < -0.5 ? 'Sobrecosto proyectado' : 'Ahorro o equilibrio', cVar(E.vac))}
+      ${dK('TCPI (meta BAC)', fI2(E.tcpi), E.tcpi == null ? 'presupuesto agotado' : E.tcpi > 1.1 ? 'Meta poco realista' : E.tcpi > 1 ? 'Exige mejorar' : 'Alcanzable', cI3(E.tcpi, 1))}
+      ${dK('Fin pronosticado', E.done ? 'Terminado' : E.fin != null ? fmtL(E.fin) : '—', E.done ? '' : E.delay ? `${E.delay > 0 ? '+' : ''}${E.delay} d lab. vs. ${fmtD(E.b0)}` : `programado ${fmtD(E.b0)}`, E.delay > 0 ? 'var(--crit)' : E.delay < 0 ? '#059669' : '')}
+      ${dK('SPI(t) · cronograma ganado', fI2(E.spit), E.ES != null ? `ES ${(Math.round(E.ES * 10) / 10).toLocaleString('es-CO')} de ${E.AT} d lab. transcurridos` : 'sin valor planificado', cI3(E.spit))}
+      ${dK('Facturación', money(k.fac), 'cobros registrados al corte')}
+      ${dK('Resultado', money(k.res), k.fac ? `margen ${dPct(k.res / k.fac * 100)} · facturación − AC` : 'facturación − AC', cVar(k.res))}
+    </div>`;
+}
+function cvCurve(E) {
+  const on = UI.cser || {}, has = k => on[k] !== 0 && (k !== 'pb' || E.hasBL), k = E.tot, pre = E.S.filter(s => s.ev != null), ser = [];
+  if (has('pb')) ser.push({ l: 'PV línea base', c: EVC.pb, w: 2, dash: '5 4', pts: E.S.map(s => [s.d, s.pb]) });
+  if (has('pv')) ser.push({ l: 'PV planificado', c: EVC.pv, area: 1, pts: E.S.map(s => [s.d, s.pv]) });
+  if (has('fac')) ser.push({ l: 'Facturación', c: EVC.fac, w: 2, pts: pre.map(s => [s.d, s.fac]) });
+  if (has('ev')) ser.push({ l: 'EV ganado', c: EVC.ev, w: 3, dot: 1, pts: pre.map(s => [s.d, s.ev]) });
+  if (has('ac')) ser.push({ l: 'AC real', c: EVC.ac, w: 3, dot: 1, pts: pre.map(s => [s.d, s.ac]) });
+  if (has('fc') && !E.done && E.fin != null && E.fin > E.cut) { ser.push({ l: 'EV pronosticado', c: EVC.ev, w: 2, dash: '3 4', pts: [[E.cut, k.ev], [E.fin, k.bac]] });
+    if (k.ac > 0) ser.push({ l: 'AC pronosticado (EAC)', c: EVC.fc, w: 2, dash: '3 4', pts: [[E.cut, k.ac], [E.fin, E.eac]] }); }
+  const refs = [{ v: k.bac, l: `BAC ${money(k.bac)}`, c: '#64748b' }]; if (has('fc') && k.ac > 0 && Math.abs(E.eac - k.bac) > 0.5) refs.push({ v: E.eac, l: `EAC ${money(E.eac)}`, c: E.eac > k.bac ? EVC.fc : '#059669', dash: '2 3', mid: 1 });
+  const vl = [{ d: E.cut, l: 'Corte', c: '#f97316' }]; if (E.fin != null && E.fin !== E.b0 && has('fc')) vl.push({ d: E.fin, l: 'Fin pronosticado', c: EVC.fc, left: E.fin < E.b0, dy: 14 }); vl.push({ d: E.b0, l: 'Fin programado', c: '#64748b', left: E.fin != null && E.fin > E.b0, dy: 28 });
+  const tg = `<div class="cv-tg">${CSER.filter(([s]) => s !== 'pb' || E.hasBL).map(([s, l]) => `<button class="${on[s] !== 0 ? 'on' : ''}" data-cser="${s}"><i style="background:${EVC[s]}"></i>${l}</button>`).join('')}</div>`;
+  return dCard(`Curva S de valor ganado <small>PV, EV y AC acumulados; proyección hasta el fin pronosticado</small>`, tg + cChart('cvS', { a: E.a - 1, b: E.end, H: 320, ser, refs, vlines: vl }), 'w2');
+}
+function cvRes(E) {
+  const k = E.tot;
+  if (!(k.bac > 0) && !k.ac && !k.fac) return cvKpis(E) + '<div class="empty">Aún no hay costos. Abra una tarea (doble clic en el Gantt) y registre el BAC por categoría, el AC y los cobros.</div>';
+  const bars = [['Planificado (PV)', k.pv, EVC.pv], ['Ganado (EV)', k.ev, EVC.ev], ['Gastado (AC)', k.ac, EVC.ac], ['Pronóstico (EAC)', E.eac, EVC.fc]];
+  const mx = Math.max(k.bac, E.eac, k.ac, 1);
+  const pb = `<div class="db-hb">${bars.map(([l, v, c]) => `<div class="db-hr"><span>${l}</span><div class="db-tr cv-tr"><i style="width:${v / mx * 100}%;background:${c}"></i><em style="left:${k.bac / mx * 100}%"></em></div><b>${k.bac ? dPct(v / k.bac * 100) : '—'}</b></div>`).join('')}</div><div class="db-leg"><span>Porcentaje del BAC · la marca vertical es el BAC (${money(k.bac)})</span></div>`;
+  const fc = `<table class="tbl db-t"><thead><tr><th>Método</th><th class="num">EAC</th><th class="num">ETC</th><th class="num">VAC</th><th class="num">TCPI (EAC)</th></tr></thead><tbody>
+    ${EACM.map(([c, f, d]) => { const e = E.eacs[c], vac = k.bac - e, t = e - k.ac > 0 ? (k.bac - k.ev) / (e - k.ac) : null; return `<tr class="db-link${c === E.m ? ' cv-on' : ''}" data-ceacm="${c}" title="Usar este método en el pronóstico"><td><b>${f}</b><br><small style="color:var(--muted)">${d}</small></td><td class="num">${money(e)}</td><td class="num">${money(Math.max(0, e - k.ac))}</td><td class="num" style="color:${cVar(vac)}">${money(vac)}</td><td class="num">${fI2(t)}</td></tr>`; }).join('')}
+    </tbody></table><div class="db-leg"><span>Clic en un método para usarlo en el tablero · Rango EAC: ${money(Math.min(...Object.values(E.eacs)))} – ${money(Math.max(...Object.values(E.eacs)))}</span></div>`;
+  return cvKpis(E) + `<div class="db-grid">${cvCurve(E)}
+    ${dCard('Índices de desempeño', `<div class="cv-gs">${cGauge('CPI', E.X.cpi, 'eficiencia en costos')}${cGauge('SPI', E.X.spi, 'eficiencia en cronograma')}${cGauge('SPI(t)', E.spit, 'cronograma ganado')}${cGauge('TCPI', E.tcpi, 'eficiencia requerida', 1)}</div><div class="db-leg"><span><i style="background:#10b981"></i>Favorable</span><span><i style="background:#f59e0b"></i>En observación</span><span><i style="background:#ef4444"></i>Crítico</span></div>`)}
+    ${dCard('Lectura del valor ganado', `<ul class="cv-read">${cvRead(E).map(x => `<li>${x}</li>`).join('')}</ul>`)}
+    ${dCard('Pronóstico del costo final (EAC)', fc)}
+    ${dCard('Planificado, ganado, gastado y pronóstico', pb)}
+  </div>`;
+}
+function cvTen(E) {
+  const tr = E.TR, gl = UI.cgr === 'm' ? 'mensual' : 'semanal', a = tr.length ? Math.min(tr[0].d, E.cut) - 1 : E.a, b = E.cut;
+  if (!(E.tot.bac > 0)) return '<div class="empty">Registre el presupuesto (BAC) por categoría en las tareas para ver las tendencias.</div>';
+  const idx = cChart('cvI', { W: 620, a, b, H: 300, lo: Math.max(0, Math.min(0.5, ...tr.flatMap(x => [x.cpi, x.spi]).filter(v => v != null)) - 0.1), hi: Math.min(2.5, Math.max(1.5, ...tr.flatMap(x => [x.cpi, x.spi]).filter(v => v != null)) + 0.1), fy: v => v.toFixed(2), ft: v => v.toFixed(2), band: [0.9, 1.1],
+    refs: [{ v: 1, l: '1,00', c: '#64748b' }], ser: [{ l: 'CPI', c: EVC.ac, dot: 1, pts: tr.map(x => [x.d, x.cpi]) }, { l: 'SPI', c: EVC.ev, dot: 1, pts: tr.map(x => [x.d, x.spi]) }] });
+  const vr = cChart('cvV', { W: 620, a, b, H: 300, refs: [{ v: 0, c: '#64748b' }], ser: [{ l: 'CV = EV − AC', c: EVC.ac, dot: 1, pts: tr.map(x => [x.d, x.cv]) }, { l: 'SV = EV − PV', c: EVC.ev, dot: 1, pts: tr.map(x => [x.d, x.sv]) }] });
+  const ea = cChart('cvE', { W: 620, a, b, H: 300, refs: [{ v: E.tot.bac, l: 'BAC', c: '#64748b' }], ser: [{ l: 'EAC', c: EVC.fc, dot: 1, pts: tr.map(x => [x.d, x.eac]) }, { l: 'AC', c: EVC.ac, w: 2, pts: tr.map(x => [x.d, x.ac]) }] });
+  const cf = cChart('cvF', { W: 620, a, b, H: 300, ser: [{ l: 'Facturación acumulada', c: EVC.fac, area: 1, dot: 1, pts: tr.map(x => [x.d, x.fac]) }, { l: 'AC acumulado', c: EVC.ac, dot: 1, pts: tr.map(x => [x.d, x.ac]) }, { l: 'Resultado', c: '#64748b', w: 2, dash: '4 3', pts: tr.map(x => [x.d, x.fac - x.ac]) }] });
+  const lg = (...s) => `<div class="db-leg">${s.map(([l, c, d]) => `<span><i style="background:${c}${d ? ';height:2px' : ''}"></i>${l}</span>`).join('')}</div>`;
+  const per = E.PER, lab = r => MONTHS[ymd(r.ms)[1]] + ' ' + String(ymd(r.ms)[0]).slice(2);
+  const bars = cBars(per.map(lab), [{ l: 'PV', c: EVC.pv, v: per.map(r => r.ppv) }, { l: 'EV', c: EVC.ev, v: per.map(r => r.pev) }, { l: 'AC', c: EVC.ac, v: per.map(r => r.pac) }, { l: 'Facturación', c: EVC.fac, v: per.map(r => r.pfac) }]);
+  const nm = v => v == null ? '' : money(v);
+  const tbl = `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th>Mes</th><th class="num">PV mes</th><th class="num">EV mes</th><th class="num">AC mes</th><th class="num">PV acum.</th><th class="num">EV acum.</th><th class="num">AC acum.</th><th class="num">CPI</th><th class="num">SPI</th><th class="num">EAC</th><th class="num">Facturación mes</th></tr></thead><tbody>
+    ${per.map(r => `<tr style="${r.past ? '' : 'color:var(--muted)'}"><td>${MONTHS_L[ymd(r.ms)[1]]} ${ymd(r.ms)[0]}${r.part ? ' <small>(al corte)</small>' : !r.past ? ' <small>(plan)</small>' : ''}</td><td class="num">${nm(r.ppv)}</td><td class="num">${nm(r.pev)}</td><td class="num">${nm(r.pac)}</td><td class="num">${nm(r.pv)}</td><td class="num">${nm(r.ev)}</td><td class="num">${nm(r.ac)}</td>
+      <td class="num" style="color:${cI3(r.cpi)}">${r.past ? fI2(r.cpi) : ''}</td><td class="num" style="color:${cI3(r.spi)}">${r.past ? fI2(r.spi) : ''}</td><td class="num">${nm(r.eac)}</td><td class="num">${r.pfac ? money(r.pfac) : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="db-grid">
+    ${dCard(`Tendencia de los índices CPI y SPI <small>corte ${gl}; franja 0,90–1,10</small>`, idx + lg(['CPI', EVC.ac], ['SPI', EVC.ev], ['Meta 1,00', '#64748b', 1]))}
+    ${dCard(`Tendencia de las variaciones CV y SV <small>corte ${gl}</small>`, vr + lg(['CV costo', EVC.ac], ['SV cronograma', EVC.ev]))}
+    ${dCard(`Evolución del pronóstico EAC <small>${esc(EACM.find(x => x[0] === E.m)[1])}</small>`, ea + lg(['EAC', EVC.fc], ['AC acumulado', EVC.ac], ['BAC', '#64748b', 1]))}
+    ${dCard('Facturación vs. costo real acumulados', cf + lg(['Facturación', EVC.fac], ['AC', EVC.ac], ['Resultado', '#64748b', 1]))}
+    ${dCard('Valores por mes <small>PV, EV, AC y facturación de cada período</small>', bars + lg(['PV', EVC.pv], ['EV', EVC.ev], ['AC', EVC.ac], ['Facturación', EVC.fac]), 'w2')}
+    ${dCard('Tabla por período', tbl, 'w2')}
+  </div>`;
+}
+function cvDet(E) {
+  const tot = E.tot, cut = E.cut, m = E.m, rows = [];
+  const walk = (id, lvl) => { const r = R[id], k = costTot(id, cut); if (lvl > 0 || r.kids.length || k.bac || k.fac || k.ac) rows.push([id, lvl, k]); if (!r.t.collapsedCost) r.kids.forEach(x => walk(x, lvl + 1)); };
+  E.roots.forEach(t => walk(t.id, 0));
+  const evRow = k => { const x = evmIdx(k), e = k.bac ? eacOf(k, m) : 0; return `<td class="num">${money(k.bac)}</td><td class="num">${money(k.pv)}</td><td class="num">${money(k.ev)}</td><td class="num">${money(k.ac)}</td>
+    <td class="num" style="color:${cVar(x.cv)}">${money(x.cv)}</td><td class="num" style="color:${cVar(x.sv)}">${money(x.sv)}</td><td class="num" style="color:${cI3(x.cpi)}">${fI2(x.cpi)}</td><td class="num" style="color:${cI3(x.spi)}">${fI2(x.spi)}</td>
+    <td class="num">${money(e)}</td><td class="num" style="color:${cVar(k.bac - e)}">${money(k.bac - e)}</td>`; };
+  const H = '<th class="num">BAC</th><th class="num">PV</th><th class="num">EV</th><th class="num">AC</th><th class="num">CV</th><th class="num">SV</th><th class="num">CPI</th><th class="num">SPI</th><th class="num">EAC</th><th class="num">VAC</th>';
+  const cm = Math.max(1, ...COSTC.map(([c]) => Math.max(tot.cat[c].bac, tot.cat[c].ac, tot.cat[c].bac ? eacOf(tot.cat[c], m) : 0)));
+  const catB = `<div class="db-dual">${COSTC.map(([c, l, col]) => { const k = tot.cat[c], x = evmIdx(k);
+    return `<div class="db-hr cv-cr"><span><i class="cdot" style="background:${col}"></i>${l}</span><div><div class="db-tr"><i style="width:${k.bac / cm * 100}%;background:#94a3b8"></i></div><div class="db-tr"><i style="width:${k.ev / cm * 100}%;background:${EVC.ev}"></i></div><div class="db-tr"><i style="width:${k.ac / cm * 100}%;background:${EVC.ac}"></i></div></div><b style="color:${cI3(x.cpi)}">CPI ${fI2(x.cpi)}</b></div>`; }).join('')}</div>
+    <div class="db-leg"><span><i style="background:#94a3b8"></i>BAC</span><span><i style="background:${EVC.ev}"></i>EV</span><span><i style="background:${EVC.ac}"></i>AC</span></div>`;
+  const qi = E.roots.map((t, i) => { const k = costTot(t.id, cut), x = evmIdx(k); return { id: t.id, l: `${R[t.id].wbs} ${t.name}`, s: R[t.id].wbs, spi: x.spi, cpi: x.cpi, bac: k.bac, c: RCOLORS[i % RCOLORS.length] }; }).filter(x => x.bac > 0);
+  const quad = qi.some(x => x.spi != null && x.cpi != null) ? cQuad(qi) + `<div class="db-leg">${qi.map(x => `<span class="db-link" data-id="${x.id}"><i style="background:${x.c};border-radius:50%"></i>${esc(x.l)} <b>${fI2(x.spi)} / ${fI2(x.cpi)}</b></span>`).join('')}</div><div class="db-leg"><span>SPI / CPI · tamaño del círculo = BAC de la fase · clic para abrir sus detalles</span></div>` : '<div class="empty">Se requiere PV y AC en las fases para ubicarlas en la matriz.</div>';
+  return `<div class="db-grid">
+    ${dCard('Costos por categoría <small>presupuesto, valor ganado y costo real</small>', catB)}
+    ${dCard('Matriz de desempeño por fase <small>SPI vs. CPI</small>', quad)}
+    ${dCard('Por categoría', `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th>Categoría</th>${H}<th class="num">% gastado</th></tr></thead><tbody>
+      ${COSTC.map(([c, l, col]) => `<tr><td><i class="cdot" style="background:${col}"></i>${l}</td>${evRow(tot.cat[c])}<td class="num">${tot.cat[c].bac ? dPct(tot.cat[c].ac / tot.cat[c].bac * 100) : '—'}</td></tr>`).join('')}
+      <tr class="tot"><td>Total costos</td>${evRow(tot)}<td class="num">${tot.bac ? dPct(tot.ac / tot.bac * 100) : '—'}</td></tr>
+      <tr><td><i class="cdot" style="background:#10b981"></i>Ingresos · facturación</td><td colspan="3"></td><td class="num">${money(tot.fac)}</td><td colspan="7" style="color:var(--muted);font-size:12px">cobros registrados al corte</td></tr>
+      <tr class="tot"><td>Resultado (facturación − AC)</td><td colspan="3"></td><td class="num" style="color:${cVar(tot.res)}">${money(tot.res)}</td><td colspan="7"></td></tr></tbody></table></div>`, 'w2')}
+    ${dCard('Por fase y tarea <small>clic en una tarea para editar sus costos</small>', rows.length ? `<div class="wl-wrap"><table class="tbl rtab db-t"><thead><tr><th>Tarea</th><th class="num">Avance</th>${H}<th class="num">Facturación</th><th class="num">Resultado</th></tr></thead><tbody>
+      ${rows.map(([id, lvl, k]) => { const r = R[id], sm = r.kids.length > 0;
+        return `<tr data-id="${id}" style="${sm ? 'font-weight:600;background:var(--hover)' : ''}"><td style="padding-left:${10 + lvl * 16}px">${sm ? `<span class="tog" data-ctog="${id}">${r.t.collapsedCost ? '▶' : '▼'}</span>` : ''}${r.wbs} ${esc(r.t.name)}</td><td class="num">${Math.round(progAtR(id, cut))}%</td>${k.bac || k.ac ? evRow(k) : '<td colspan="10"></td>'}<td class="num">${k.fac ? money(k.fac) : ''}</td><td class="num" style="color:${cVar(k.res)}">${k.fac || k.ac ? money(k.res) : ''}</td></tr>`; }).join('')}
+      </tbody></table></div>` : '<div class="empty">Aún no hay costos. Abra una tarea (doble clic en el Gantt) y registre BAC, AC y cobros.</div>', 'w2')}
+  </div>`;
+}
+function progAtR(id, D) { const r = R[id]; if (!r.kids.length) return progAt(r.t, D); let w = 0, pw = 0; const walk = x => { const rx = R[x]; if (rx.kids.length) return rx.kids.forEach(walk); w += rx.w; pw += rx.w * progAt(rx.t, D) / 100; }; walk(id); return w ? pw / w * 100 : r.t.progress || 0; }
+function cvScope(fn) { // ejecuta fn con el alcance del área elegida (copia filtrada), y restaura el proyecto
+  const real = P, area = UI.carea || ''; try { if (area) { P = dScope(real, area); buildCal(); compute(); } return fn(); } finally { if (P !== real) { P = real; buildCal(); compute(); } } }
+function renderCosts() {
+  const ids = ALL() ? inAll() : [P.id], areas = dAreas(ids); if (UI.carea && !areas.includes(UI.carea)) UI.carea = '';
+  const vw = CVWS.some(x => x[0] === UI.cvw) ? UI.cvw : (UI.cvw = 'res'), m = EACM.some(x => x[0] === UI.ceac) ? UI.ceac : (UI.ceac = 'cpi'), gr = UI.cgr === 'm' ? 'm' : 'w';
+  let body; for (const k in CH) delete CH[k];
+  try { body = cvScope(() => { const E = evmCalc(cutDay(), m, gr); return vw === 'res' ? cvRes(E) : vw === 'ten' ? cvTen(E) : cvDet(E); }); }
+  catch (err) { console.error(err); body = `<div class="empty">No fue posible calcular el módulo de costos: ${esc(err.message)}</div>`; }
+  const area = UI.carea || '', scope = ALL() ? `Consolidado de ${ids.length} proyectos` : P.name, main = $('#main'), sy = main.scrollTop, pg = main.querySelector('.page'), py = pg ? pg.scrollTop : 0;
+  main.innerHTML = `<div class="page db cv">
+    <div class="db-top"><div class="db-sel" role="tablist" aria-label="Vista de costos">${CVWS.map(([k, l]) => `<button data-cvw="${k}" class="${k === vw ? 'on' : ''}" role="tab" aria-selected="${k === vw}">${l}</button>`).join('')}</div>
+      <label class="db-f">Proyecto <select class="in" data-cprjsel><option value="${ALLID}" ${ALL() ? 'selected' : ''}>Todos los proyectos</option>${DB.projects.map(p => `<option value="${p.id}" ${!ALL() && p.id === P.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="db-f">Área <select class="in" data-careasel><option value="">Todas las áreas</option>${areas.map(a => `<option value="${esc(a)}" ${a === area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
+      <label class="db-f" title="Método de pronóstico del costo final">EAC <select class="in" data-ceac>${EACM.map(([k, f]) => `<option value="${k}" ${k === m ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+      ${vw === 'ten' ? `<label class="db-f">Corte <select class="in" data-cgr><option value="w" ${gr === 'w' ? 'selected' : ''}>Semanal</option><option value="m" ${gr === 'm' ? 'selected' : ''}>Mensual</option></select></label>` : ''}
+      <span class="grow"></span>${cutInput()}<button class="btn primary" data-ccsv>Excel (CSV)</button></div>
+    <div class="db-hd"><h2>Costos · valor ganado · ${esc(scope)}${area ? ' · ' + esc(area) : ''}</h2><span>Metodología EVM: desempeño al corte, tendencias y pronósticos de costo y plazo</span></div>
+    ${body}
+    <p class="cv-note">BAC: presupuesto por categoría · PV = BAC × % programado a la fecha (según fechas de las tareas) · EV = BAC × % de avance real a la fecha (historial de cantidades o de avance) · AC = costo real registrado a la fecha · EAC: costo estimado al terminar · ETC = EAC − AC · VAC = BAC − EAC · TCPI = (BAC − EV) / (BAC − AC) · SPI(t) = ES / AT (cronograma ganado) · Resultado = facturación (cobros) − AC.</p></div>`;
+  main.scrollTop = sy; const pg2 = main.querySelector('.page'); if (pg2) pg2.scrollTop = py;
+  chHover(main);
+  main.oninput = null;
+  main.onchange = e => { if (onCutChange(e)) return; const el = e.target;
+    if (el.dataset.cprjsel != null) { if (el.value === ALLID) { DB.allSel = null; return openAll(); } return openProject(el.value); }
+    if (el.dataset.careasel != null) { UI.carea = el.value; save(); return render(); }
+    if (el.dataset.ceac != null) { UI.ceac = el.value; save(); return render(); }
+    if (el.dataset.cgr != null) { UI.cgr = el.value; save(); return render(); } };
+  main.onclick = e => {
     if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); }
+    const v = e.target.closest('[data-cvw]'); if (v) { UI.cvw = v.dataset.cvw; save(); return render(); }
+    const s = e.target.closest('[data-cser]'); if (s) { UI.cser = Object.assign({}, UI.cser); UI.cser[s.dataset.cser] = UI.cser[s.dataset.cser] === 0 ? 1 : 0; save(); return render(); }
+    const em = e.target.closest('[data-ceacm]'); if (em) { UI.ceac = em.dataset.ceacm; save(); return render(); }
     const tg = e.target.closest('[data-ctog]'); if (tg) { const t = byId(tg.dataset.ctog); t.collapsedCost = !t.collapsedCost; return renderCosts(); }
-    if (e.target.closest('[data-ccsv]')) return costCSV();
-    const r = e.target.closest('tr[data-id]'); if (r) openDrawer(r.dataset.id);
+    if (e.target.closest('[data-ccsv]')) return cvScope(() => costCSV(m));
+    const r = e.target.closest('[data-id]'); if (r && byId(r.dataset.id)) openDrawer(r.dataset.id);
   };
 }
-function costCSV() {
-  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }, n = v => v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ',');
-  const cut = cutDay(), lines = [['Fecha de corte', fmtD(cut)], ['EDT', 'Tarea', 'Fase', 'Categoría', 'Avance %', 'BAC', 'PV', 'EV', 'AC', 'CV', 'SV', 'CPI', 'SPI']], cbl = [];
+function costCSV(m) {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }, n = v => v == null || !isFinite(v) ? '' : String(Math.round(v * 100) / 100).replace('.', ',');
+  const cut = cutDay(), E = evmCalc(cut, m || 'cpi', 'm'), k = E.tot, X = E.X;
+  const lines = [['Proyecto', P.name], ['Área', UI.carea || 'Todas'], ['Fecha de corte', fmtD(cut)], ['Método EAC', EACM.find(x => x[0] === E.m)[1]], [],
+    ['Indicador', 'Valor'], ['BAC', n(k.bac)], ['PV', n(k.pv)], ['EV', n(k.ev)], ['AC', n(k.ac)], ['CV', n(X.cv)], ['SV', n(X.sv)], ['CPI', n(X.cpi)], ['SPI', n(X.spi)],
+    ['EAC', n(E.eac)], ['ETC', n(E.etc)], ['VAC', n(E.vac)], ['TCPI (BAC)', n(E.tcpi)], ['SPI(t)', n(E.spit)], ['Fin programado', fmtD(E.b0)], ['Fin pronosticado', E.done ? 'Terminado' : E.fin != null ? fmtD(E.fin) : ''],
+    ['Facturación', n(k.fac)], ['Resultado (facturación − AC)', n(k.res)], [],
+    ['EDT', 'Tarea', 'Fase', 'Categoría', 'Avance %', 'BAC', 'PV', 'EV', 'AC', 'CV', 'SV', 'CPI', 'SPI', 'EAC', 'VAC']], cbl = [];
   for (const t of T()) { if (R[t.id].kids.length) continue; const ph = phaseOf(t), fase = ph.id === t.id ? '' : ph.name;
-    for (const it of t.costs || []) { if (it.cat === 'ing' || !(itBAC(it) || itAC(it))) continue; const v = itemEVM(t, it, cut), x = evmIdx(v);
-      lines.push([R[t.id].wbs, t.name, fase, (CCATS.find(c => c[0] === it.cat) || [, ''])[1], t.progress, n(v.bac), n(v.pv), n(v.ev), n(v.ac), n(x.cv), n(x.sv), n(x.cpi), n(x.spi)]); }
+    for (const it of t.costs || []) { if (it.cat === 'ing' || !(itBAC(it) || itAC(it))) continue; const v = itemEVM(t, it, cut), x = evmIdx(v), e = v.bac ? eacOf(v, E.m) : 0;
+      lines.push([R[t.id].wbs, t.name, fase, (CCATS.find(c => c[0] === it.cat) || [, ''])[1], Math.round(progAt(t, cut)), n(v.bac), n(v.pv), n(v.ev), n(v.ac), n(x.cv), n(x.sv), n(x.cpi), n(x.spi), n(e), n(v.bac - e)]); }
     for (const c of t.cobros || []) cbl.push([R[t.id].wbs, t.name, fase, c.d != null ? fmtD(c.d) : '', n(+c.v || 0)]); }
-  const k = { bac: 0, ac: 0, fac: 0 }; T().filter(t => !t.parent).forEach(t => { const x = costTot(t.id, cut); k.bac += x.bac; k.ac += x.ac; k.fac += x.fac; });
-  lines.push([], ['Ingresos · cobros'], ['EDT', 'Tarea', 'Fase', 'Fecha de cobro', 'Valor cobrado'], ...cbl, [], ['Facturación total', n(k.fac)], ['AC total', n(k.ac)], ['Resultado (facturación − AC)', n(k.fac - k.ac)]);
+  lines.push([], ['Períodos mensuales'], ['Mes', 'PV mes', 'EV mes', 'AC mes', 'PV acum.', 'EV acum.', 'AC acum.', 'CPI', 'SPI', 'EAC', 'Facturación mes'],
+    ...E.PER.map(r => [`${MONTHS_L[ymd(r.ms)[1]]} ${ymd(r.ms)[0]}`, n(r.ppv), n(r.pev), n(r.pac), n(r.pv), n(r.ev), n(r.ac), n(r.cpi), n(r.spi), n(r.eac), n(r.pfac)]));
+  lines.push([], ['Ingresos · cobros'], ['EDT', 'Tarea', 'Fase', 'Fecha de cobro', 'Valor cobrado'], ...cbl);
   download(fname('csv').replace(/\.csv$/, ' - costos EVM.csv'), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 /* ---------- proyectos y configuración ---------- */
