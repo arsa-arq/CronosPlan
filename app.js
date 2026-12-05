@@ -1421,7 +1421,7 @@ const RCOLS = [
   ['wbs', 'EDT'], ['proj', 'Proyecto'], ['name', 'Tarea'], ['phase', 'Fase'], ['type', 'Tipo'], ['start', 'Inicio'], ['end', 'Fin'], ['dur', 'Duración'], ['prog', 'Avance %'],
   ['status', 'Estado'], ['priority', 'Prioridad'], ['pred', 'Predecesoras'], ['float', 'Holgura'], ['crit', 'Crítica'],
   ['unit', 'Unidad'], ['qp', 'Cant. programada'], ['qe', 'Cant. ejecutada'], ['qpct', '% cantidad'], ['qpend', 'Cant. pendiente'], ['bac', 'Costo total (BAC)'], ['pv', 'PV'], ['ev', 'EV'], ['ac', 'AC'], ['cv', 'CV'], ['sv', 'SV'], ['cpi', 'CPI'], ['spi', 'SPI'], ['ib', 'Facturación (cobros)'], ['ia', 'Resultado (fact. − AC)'],
-  ['lat', 'Latitud (GMS)'], ['lon', 'Longitud (GMS)'], ['bls', 'Inicio LB'], ['ble', 'Fin LB'], ['blv', 'Var. fin (días)'], ['late', 'Atrasada'], ['notes', 'Notas']];
+  ['lat', 'Latitud (GMS)'], ['lon', 'Longitud (GMS)'], ['bls', 'Inicio LB'], ['ble', 'Fin LB'], ['blv', 'Var. fin (días)'], ['late', 'Atrasada'], ['rkn', 'Riesgos asociados'], ['rkmax', 'Mayor riesgo residual'], ['rkcodes', 'Códigos de riesgo'], ['notes', 'Notas']];
 const LCOLS = [['date', 'Fecha'], ['wbs', 'EDT'], ['proj', 'Proyecto'], ['name', 'Tarea'], ['phase', 'Fase'], ['unit', 'Unidad'], ['q', 'Cantidad'], ['acc', 'Acumulado tarea'], ['pct', '% tarea']];
 // secciones del selector de columnas
 const RGROUPS = [
@@ -1434,6 +1434,7 @@ const RGROUPS = [
   ['Facturación y resultado', ['ib', 'ia']],
   ['Línea base', ['bls', 'ble', 'blv']],
   ['Ubicación', ['lat', 'lon']],
+  ['Riesgos (ISO 31000)', ['rkn', 'rkmax', 'rkcodes']],
   ['Otros', ['notes']]];
 const LGROUPS = [['Registro', ['date', 'q', 'acc', 'pct']], ['Tarea', ['wbs', 'proj', 'name', 'phase', 'unit']]];
 // vistas rápidas: conjuntos de columnas listos
@@ -1444,14 +1445,16 @@ const RPRESETS = [
   ['Facturación', ['wbs', 'name', 'phase', 'prog', 'ac', 'ib', 'ia']],
   ['Ruta crítica', ['wbs', 'name', 'start', 'end', 'dur', 'pred', 'float', 'crit']],
   ['Línea base', ['wbs', 'name', 'start', 'end', 'bls', 'ble', 'blv', 'late']],
-  ['Ubicación', ['wbs', 'name', 'phase', 'lat', 'lon', 'status', 'prog']]];
-const RCONDS = [['', 'Cualquiera'], ['late', 'Atrasadas'], ['now', 'En ejecución hoy'], ['qty', 'Con cantidad programada'], ['exec', 'Con cantidad ejecutada'], ['noexec', 'Programadas sin ejecución'], ['delay', 'Retrasadas vs. línea base']];
+  ['Ubicación', ['wbs', 'name', 'phase', 'lat', 'lon', 'status', 'prog']],
+  ['Riesgos', ['wbs', 'name', 'phase', 'status', 'prog', 'rkn', 'rkmax', 'rkcodes']]];
+const RCONDS = [['', 'Cualquiera'], ['late', 'Atrasadas'], ['now', 'En ejecución hoy'], ['qty', 'Con cantidad programada'], ['exec', 'Con cantidad ejecutada'], ['noexec', 'Programadas sin ejecución'], ['delay', 'Retrasadas vs. línea base'], ['risk', 'Con riesgos asociados']];
 const RTYPES = [['leaf', 'Tareas e hitos'], ['task', 'Solo tareas'], ['ms', 'Solo hitos'], ['sum', 'Solo fases'], ['all', 'Todo']];
-const MONEYC = new Set(['cost', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia']);
-const NUMC = new Set(['bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'cpi', 'spi', 'ib', 'ia', 'dur', 'prog', 'float', 'qp', 'qe', 'qpct', 'qpend', 'cost', 'blv', 'q', 'acc', 'pct']);
+const MONEYC = new Set(['rcost', 'cost', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia']);
+const NUMC = new Set(['rkn', 'p0', 'i0', 'inh', 'p', 'i', 'res', 'pt', 'it', 'tgt', 'acn', 'acd', 'acl', 'rcost', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'cpi', 'spi', 'ib', 'ia', 'dur', 'prog', 'float', 'qp', 'qe', 'qpct', 'qpend', 'cost', 'blv', 'q', 'acc', 'pct']);
 function repDefaults() {
   return { kind: 'tasks', phase: '', from: '', to: '', per: '', status: '', priority: '', res: '', unit: '', type: 'leaf', crit: '', pmin: 0, pmax: 100, cond: '', q: '', group: '', sort: 'wbs', dir: 1,
-    cols: ['wbs', 'name', 'phase', 'start', 'end', 'dur', 'prog', 'status', 'unit', 'qp', 'qe', 'qpct'], lcols: LCOLS.map(x => x[0]).filter(k => k !== 'proj') };
+    cols: ['wbs', 'name', 'phase', 'start', 'end', 'dur', 'prog', 'status', 'unit', 'qp', 'qe', 'qpct'], lcols: LCOLS.map(x => x[0]).filter(k => k !== 'proj'),
+    kcols: KPRESETS[0][1].slice(), rtype: '', rcat: '', rlv: '', rst: '', rcond: '' };
 }
 // rango de fechas de los periodos rápidos
 function repPeriod(k) {
@@ -1475,10 +1478,11 @@ function repRow(t) {
     unit: r.unit === '*' ? 'Mixta' : (r.unit || ''), qp: qp || null, qe: qp || qe ? qe : null, qpct: qp ? Math.round(qe / qp * 1000) / 10 : null, qpend: qp ? Math.max(0, qp - qe) : null,
     ...(k => { const x = evmIdx(k); return { bac: k.bac || null, pv: k.bac ? k.pv : null, ev: k.bac ? k.ev : null, ac: k.bac || k.ac ? k.ac : null, cv: k.bac ? x.cv : null, sv: k.bac ? x.sv : null, cpi: x.cpi == null ? null : Math.round(x.cpi * 100) / 100, spi: x.spi == null ? null : Math.round(x.spi * 100) / 100, ib: k.fac || null, ia: k.fac || k.ac ? k.fac - k.ac : null }; })(costTot(t.id)), bls: bl ? bl.s : null, ble: bl ? bl.e : null, blv: bl ? wi(endDay(r)) - wi(bl.e) : null,
     lat: hasLL(t) ? fmtDMS(t.lat, true) : '', lon: hasLL(t) ? fmtDMS(t.lon, false) : '',
-    late: t.progress < 100 && endDay(r) < tdy ? 'Sí' : 'No', notes: t.notes || '' };
+    late: t.progress < 100 && endDay(r) < tdy ? 'Sí' : 'No', ...rkTaskCols(t), notes: t.notes || '' };
 }
 function repData(F) {
-  const tdy = todayDay(), from = toDay(F.from), to = toDay(F.to), q = (F.q || '').toLowerCase();
+  const tdy = todayDay(), from = toDay(F.from), to = toDay(F.to), q = (F.q || '').toLowerCase(); RKTM = null;
+  if (F.kind === 'risk') return rkRepRows(F, from, to, q);
   if (F.kind === 'log') {
     const out = [];
     for (const t of T()) { if (R[t.id].kids.length) continue; let acc = 0;
@@ -1503,6 +1507,7 @@ function repData(F) {
     if (F.cond === 'exec' && !(r.qe > 0)) return false;
     if (F.cond === 'noexec' && !(r.qp > 0 && r.qe <= 0)) return false;
     if (F.cond === 'now' && !(startDay(r) <= tdy && endDay(r) >= tdy)) return false;
+    if (F.cond === 'risk' && !rkTaskCols(t).rkn) return false;
     if (F.cond === 'delay' && !(P.baseline && P.baseline.tasks[t.id] && wi(endDay(r)) > wi(P.baseline.tasks[t.id].e))) return false;
     if (q && !(t.name.toLowerCase().includes(q) || (t.notes || '').toLowerCase().includes(q) || r.wbs.startsWith(q))) return false;
     return true;
@@ -1510,7 +1515,7 @@ function repData(F) {
 }
 function repFmt(k, v) {
   if (v == null || v === '') return '';
-  if (['start', 'end', 'bls', 'ble', 'date'].includes(k)) return fmtD(v);
+  if (['start', 'end', 'bls', 'ble', 'date', 'di', 'dr'].includes(k)) return fmtD(v);
   if (MONEYC.has(k)) return money(v);
   if (k === 'prog' || k === 'qpct' || k === 'pct') return v + '%';
   if (NUMC.has(k)) return fmtQ(v);
@@ -1522,8 +1527,14 @@ function repActive(F, L) {
   if (F.q) out.push(['q', 'Texto: “' + F.q + '”']);
   if (ph) out.push(['phase', (ALL() ? 'Proyecto: ' : 'Fase: ') + ph.name]);
   if (F.from || F.to) out.push(['per', F.per ? lb(RPERS, F.per) : (F.from ? 'Desde ' + fmtD(toDay(F.from)) : '') + (F.from && F.to ? ' ' : '') + (F.to ? 'hasta ' + fmtD(toDay(F.to)) : '')]);
-  if (F.unit) out.push(['unit', 'Unidad: ' + F.unit]);
-  if (!L) {
+  if (F.unit && F.kind !== 'risk') out.push(['unit', 'Unidad: ' + F.unit]);
+  if (F.kind === 'risk') {
+    if (F.rtype) out.push(['rtype', F.rtype === 'o' ? 'Oportunidades' : 'Amenazas']);
+    if (F.rcat) out.push(['rcat', 'Categoría: ' + lb(RK_CAT, F.rcat)]);
+    if (F.rlv) out.push(['rlv', F.rlv === 'EA' ? 'Extremos y altos' : 'Residual ' + lb(RK_LV, F.rlv)]);
+    if (F.rst) out.push(['rst', F.rst === 'act' ? 'Solo activos' : 'Estado: ' + lb(RK_ST, F.rst)]);
+    if (F.rcond) out.push(['rcond', lb(KCONDS, F.rcond)]);
+  } else if (!L) {
     if (F.type !== 'leaf') out.push(['type', lb(RTYPES, F.type)]);
     if (F.status) out.push(['status', 'Estado: ' + lb(STATUS, F.status)]);
     if (F.priority) out.push(['priority', 'Prioridad: ' + lb(PRIORITY, F.priority)]);
@@ -1535,31 +1546,33 @@ function repActive(F, L) {
 }
 function renderReports() {
   const F = P.report = Object.assign(repDefaults(), P.report || {}); if (ALL()) DB.allReport = F; if (F.status) F.status = stKey(F.status);
-  const L = F.kind === 'log', colsDef = L ? LCOLS : RCOLS, groupsDef = L ? LGROUPS : RGROUPS, ckey = L ? 'lcols' : 'cols';
-  if (ALL() && !F.pjc) { F.pjc = 1; ['cols', 'lcols'].forEach(k => { if (!F[k].includes('proj')) F[k].splice(Math.max(0, F[k].indexOf('name')), 0, 'proj'); }); }   // en el combinado se muestra la columna Proyecto
+  if (!F.kcols) Object.assign(F, { kcols: repDefaults().kcols });
+  const L = F.kind === 'log', K = F.kind === 'risk', colsDef = K ? KCOLS : L ? LCOLS : RCOLS, groupsDef = K ? KGROUPS : L ? LGROUPS : RGROUPS, ckey = K ? 'kcols' : L ? 'lcols' : 'cols', PRS = K ? KPRESETS : RPRESETS;
+  if (ALL() && !F.pjc) { F.pjc = 1; ['cols', 'lcols', 'kcols'].forEach(k => { if (F[k] && !F[k].includes('proj')) F[k].splice(Math.max(0, F[k].indexOf('name')), 0, 'proj'); }); }   // en el combinado se muestra la columna Proyecto
   const cols = F[ckey].filter(k => colsDef.some(c => c[0] === k));
   if (F.per && repPeriod(F.per)) { const [a, b] = repPeriod(F.per); F.from = iso(a); F.to = iso(b); }   // los periodos rápidos se recalculan con la fecha de hoy
   let rows = repData(F);
-  const sk = F.sort && cols.includes(F.sort) ? F.sort : (L ? 'date' : 'wbs');
+  const sk = F.sort && cols.includes(F.sort) ? F.sort : (K ? (cols.includes('code') ? 'code' : cols[0]) : L ? 'date' : 'wbs');
   const wkey = s => String(s).split('.').map(n => n.padStart(4, '0')).join('.');
   rows.sort((a, b) => { let x = a[sk], y = b[sk]; if (sk === 'wbs') { x = wkey(x); y = wkey(y); } if (x == null) return 1; if (y == null) return -1; return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'es')) * F.dir; });
   const units = [...new Set(T().map(t => t.unit).filter(Boolean))].sort();
   const phases = T().filter(t => !t.parent);
   const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
   const sel = (k, label, opts, cls = '') => `<div class="fld ${cls}"><label>${label}</label><select class="in" data-rf="${k}">${opts}</select></div>`;
-  const sumKeys = L ? ['q'] : ['qp', 'qe', 'qpend', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia'];
+  const sumKeys = K ? ['acn', 'acd', 'acl', 'rcost'] : L ? ['q'] : ['qp', 'qe', 'qpend', 'bac', 'pv', 'ev', 'ac', 'cv', 'sv', 'ib', 'ia'];
   const groupKey = F.group, groups = {};
   if (groupKey) rows.forEach(r => { const g = r[groupKey] || '(sin dato)'; (groups[g] = groups[g] || []).push(r); });
-  const tr = r => `<tr data-id="${r.id}">${cols.map(k => `<td class="${NUMC.has(k) ? 'num' : ''}">${esc(repFmt(k, r[k]))}</td>`).join('')}</tr>`;
+  const tr = r => `<tr data-id="${r.id}"${r.pid ? ` data-pid="${r.pid}"` : ''}>${cols.map(k => `<td class="${NUMC.has(k) ? 'num' : ''}">${K && ['inhl', 'resl', 'tgtl'].includes(k) && r[k] ? `<span class="rk-b" style="background:${(RK_LV.find(l => l[1] === r[k]) || RK_LV[0])[4]}">${esc(r[k])}</span>` : esc(repFmt(k, r[k]))}</td>`).join('')}</tr>`;
   const fi = Math.max(1, cols.findIndex(k => sumKeys.includes(k)));
-  const totRow = (rs, label) => `<tr class="tot"><td colspan="${Math.min(fi, cols.length)}">${label} · ${rs.length} ${L ? 'registros' : 'tareas'}</td>${cols.slice(fi).map(k => `<td class="num">${sumKeys.includes(k) ? esc(repFmt(k, rs.reduce((s, r) => s + (+r[k] || 0), 0))) : ''}</td>`).join('')}</tr>`;
+  const totRow = (rs, label) => `<tr class="tot"><td colspan="${Math.min(fi, cols.length)}">${label} · ${rs.length} ${K ? 'riesgos' : L ? 'registros' : 'tareas'}</td>${cols.slice(fi).map(k => `<td class="num">${sumKeys.includes(k) ? esc(repFmt(k, rs.reduce((s, r) => s + (+r[k] || 0), 0))) : ''}</td>`).join('')}</tr>`;
   let body = '';
-  if (groupKey) Object.keys(groups).sort((a, b) => { if ((groupKey === 'phase' && !ALL()) || groupKey === 'proj') { const pi = n => phases.findIndex(p => p.name === n); return pi(a) - pi(b); } return a.localeCompare(b, 'es'); }).forEach(g => { body += `<tr class="grp"><td colspan="${cols.length}">${esc(g)} <span>${groups[g].length}</span></td></tr>` + groups[g].map(tr).join('') + totRow(groups[g], 'Subtotal'); });
+  if (groupKey) Object.keys(groups).sort((a, b) => { if (groupKey === 'resl') { const o = n => RK_LV.findIndex(l => l[1] === n); return o(b) - o(a); } if ((groupKey === 'phase' && !ALL()) || groupKey === 'proj') { const pi = n => phases.findIndex(p => p.name === n); return pi(a) - pi(b); } return a.localeCompare(b, 'es'); }).forEach(g => { body += `<tr class="grp"><td colspan="${cols.length}">${esc(g)} <span>${groups[g].length}</span></td></tr>` + groups[g].map(tr).join('') + totRow(groups[g], 'Subtotal'); });
   else body = rows.map(tr).join('');
   // indicadores del resultado filtrado
   const tdy = todayDay(), kpi = (l, v, s = '', c = '') => `<div class="rk ${c}"><b>${v}</b><span>${l}</span>${s ? `<small>${s}</small>` : ''}</div>`;
   let kpis;
-  if (L) { const us = [...new Set(rows.map(r => r.unit))], tq = rows.reduce((s, r) => s + r.q, 0);
+  if (K) kpis = rkRepKpis(rows, kpi);
+  else if (L) { const us = [...new Set(rows.map(r => r.unit))], tq = rows.reduce((s, r) => s + r.q, 0);
     kpis = kpi('Registros', rows.length) + kpi('Cantidad reportada', us.length === 1 ? fmtQ(tq) + ' ' + esc(us[0] || '') : us.length ? 'Varias unidades' : '—') + kpi('Tareas con registro', new Set(rows.map(r => r.id)).size)
       + kpi('Último registro', rows.length ? fmtD(Math.max(...rows.map(r => r.date))) : '—'); }
   else { const lv = rows.filter(r => !r.t.milestone), n = lv.length, avg = n ? Math.round(lv.reduce((s, r) => s + (+r.prog || 0), 0) / n) : 0;
@@ -1567,21 +1580,21 @@ function renderReports() {
     kpis = kpi('Tareas', rows.length) + kpi('Avance promedio', avg + '%', `<i class="rbar"><i style="width:${avg}%"></i></i>`) + kpi('Terminadas', done) + kpi('En ejecución hoy', now)
       + kpi('Atrasadas', late, '', late ? 'bad' : '') + kpi('Críticas', crit, '', crit ? 'warn' : ''); }
   const act = repActive(F, L), nAdv = act.filter(a => !['q', 'phase', 'per'].includes(a[0])).length;
-  const quick = L ? [] : [['cond', 'late', 'Atrasadas'], ['cond', 'now', 'En ejecución hoy'], ['crit', 'y', 'Ruta crítica'], ['cond', 'qty', 'Con cantidad'], ['cond', 'delay', 'Retraso vs. LB']];
-  const preset = RPRESETS.find(p => p[1].length === cols.length && p[1].every(k => cols.includes(k)));
+  const quick = K ? [['rcond', 'over', 'Fuera del nivel aceptable'], ['rlv', 'EA', 'Extremos y altos'], ['rcond', 'lateA', 'Acciones vencidas'], ['rcond', 'revL', 'Revisión vencida'], ['rst', 'act', 'Solo activos']] : L ? [] : [['cond', 'late', 'Atrasadas'], ['cond', 'now', 'En ejecución hoy'], ['crit', 'y', 'Ruta crítica'], ['cond', 'qty', 'Con cantidad'], ['cond', 'delay', 'Retraso vs. LB']];
+  const preset = PRS.find(p => p[1].length === cols.length && p[1].every(k => cols.includes(k)));
   const colGroups = groupsDef.map(([g, ks]) => { const n = ks.filter(k => cols.includes(k)).length;
     return `<div class="rpcg"><label class="rpcg-h"><input type="checkbox" data-rcg="${esc(g)}" ${n === ks.length ? 'checked' : ''} ${n && n < ks.length ? 'data-ind="1"' : ''}> <b>${g}</b><span>${n}/${ks.length}</span></label>
       ${ks.map(k => `<label class="chk"><input type="checkbox" data-rc="${k}" ${cols.includes(k) ? 'checked' : ''}> ${colsDef.find(c => c[0] === k)[1]}</label>`).join('')}</div>`; }).join('');
   $('#main').innerHTML = `<div class="page rep">
     <div class="rhead"><h2>Informes</h2>
-      <div class="seg"><button data-kind="tasks" class="${L ? '' : 'on'}">Tareas del cronograma</button><button data-kind="log" class="${L ? 'on' : ''}">Registro de ejecución</button></div>
+      <div class="seg"><button data-kind="tasks" class="${L || K ? '' : 'on'}">Tareas del cronograma</button><button data-kind="log" class="${L ? 'on' : ''}">Registro de ejecución</button><button data-kind="risk" class="${K ? 'on' : ''}">Riesgos (ISO 31000)</button></div>
       <span class="grow"></span><button class="btn" data-rx="print">PDF / Imprimir</button><button class="btn primary" data-rx="csv">Excel (CSV)</button></div>
     <div class="rbox">
       <div class="rrow">
-        <div class="fld rq"><label>Buscar</label><input class="in" data-rf="q" value="${esc(F.q)}" placeholder="${L ? 'Nombre de la tarea…' : 'Nombre, notas o EDT…'}"></div>
+        <div class="fld rq"><label>Buscar</label><input class="in" data-rf="q" value="${esc(F.q)}" placeholder="${K ? 'Riesgo, causa, responsable…' : L ? 'Nombre de la tarea…' : 'Nombre, notas o EDT…'}"></div>
         <div class="fld rproj"><label>Proyecto</label><select class="in" data-rproj>${opt(ALLID, `Todos los proyectos (combinado · ${inAll().length})`, ALL() ? ALLID : '')}${DB.projects.map(p => opt(p.id, p.name, ALL() ? '' : P.id)).join('')}</select></div>
         ${ALL() ? '' : sel('phase', 'Fase', opt('', 'Todas') + phases.map(p => opt(p.id, R[p.id].wbs + ' ' + p.name, F.phase)).join(''))}
-        ${sel('group', 'Agrupar por', [['', 'Sin agrupar'], ...(ALL() ? [['proj', 'Proyecto']] : []), ['phase', 'Fase'], ...(L ? [['name', 'Tarea'], ['unit', 'Unidad']] : [['status', 'Estado'], ['unit', 'Unidad'], ['priority', 'Prioridad'], ['crit', 'Ruta crítica']])].map(([v, l]) => opt(v, l, F.group)).join(''))}
+        ${sel('group', 'Agrupar por', [['', 'Sin agrupar'], ...(ALL() ? [['proj', 'Proyecto']] : []), ['phase', 'Fase'], ...(K ? [['cat', 'Categoría'], ['resl', 'Nivel residual'], ['st', 'Estado'], ['tr', 'Tratamiento'], ['owner', 'Responsable'], ['rtype', 'Tipo']] : L ? [['name', 'Tarea'], ['unit', 'Unidad']] : [['status', 'Estado'], ['unit', 'Unidad'], ['priority', 'Prioridad'], ['crit', 'Ruta crítica']])].map(([v, l]) => opt(v, l, F.group)).join(''))}
       </div>
       <div class="rrow">
         <div class="fld rper"><label>Período</label><div class="seg">${RPERS.map(([v, l]) => `<button data-rper="${v}" class="${(F.per || '') === v && (v || !(F.from || F.to)) ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -1592,19 +1605,24 @@ function renderReports() {
       ${L ? '' : `<div class="rrow rquick"><span class="rlbl">Filtros rápidos</span>${quick.map(([k, v, l]) => `<button class="rpill ${F[k] === v ? 'on' : ''}" data-rq="${k}:${v}">${l}</button>`).join('')}
         <span class="grow"></span><button class="btn sm ${UI.repAdv ? 'on' : ''}" data-rx="adv">${UI.repAdv ? '▾' : '▸'} Más filtros${nAdv ? ` <span class="rpcnt">${nAdv}</span>` : ''}</button></div>`}
       <div class="radv" ${L || !UI.repAdv ? 'hidden' : ''}>
+        ${K ? `${sel('rtype', 'Tipo', [['', 'Amenazas y oportunidades'], ['a', 'Amenazas'], ['o', 'Oportunidades']].map(([v, l]) => opt(v, l, F.rtype)).join(''))}
+        ${sel('rcat', 'Categoría', opt('', 'Todas') + RK_CAT.map(([v, l]) => opt(v, l, F.rcat)).join(''))}
+        ${sel('rlv', 'Nivel residual', opt('', 'Todos') + opt('EA', 'Extremos y altos', F.rlv) + RK_LV.slice().reverse().map(l => opt(l[0], l[1], F.rlv)).join(''))}
+        ${sel('rst', 'Estado', opt('', 'Todos') + opt('act', 'Activos (no cerrados)', F.rst) + RK_ST.map(([v, l]) => opt(v, l, F.rst)).join(''))}
+        ${sel('rcond', 'Condición', KCONDS.map(([v, l]) => opt(v, l, F.rcond)).join(''))}` : `
         ${sel('type', 'Tipo', RTYPES.map(([v, l]) => opt(v, l, F.type)).join(''))}
         ${sel('status', 'Estado', opt('', 'Todos') + STATUS.map(([v, l]) => opt(v, l, F.status)).join(''))}
         ${sel('priority', 'Prioridad', opt('', 'Todas') + PRIORITY.map(([v, l]) => opt(v, l, F.priority)).join(''))}
         ${sel('unit', 'Unidad', opt('', 'Todas') + units.map(u => opt(u, u, F.unit)).join(''))}
         ${sel('crit', 'Ruta crítica', [['', 'Todas'], ['y', 'Solo críticas'], ['n', 'No críticas']].map(([v, l]) => opt(v, l, F.crit)).join(''))}
         ${sel('cond', 'Condición', RCONDS.map(([v, l]) => opt(v, l, F.cond)).join(''))}
-        <div class="fld"><label>Avance entre (%)</label><div style="display:flex;gap:4px"><input class="in" type="number" min="0" max="100" data-rf="pmin" value="${F.pmin}"><input class="in" type="number" min="0" max="100" data-rf="pmax" value="${F.pmax}"></div></div>
+        <div class="fld"><label>Avance entre (%)</label><div style="display:flex;gap:4px"><input class="in" type="number" min="0" max="100" data-rf="pmin" value="${F.pmin}"><input class="in" type="number" min="0" max="100" data-rf="pmax" value="${F.pmax}"></div></div>`}
       </div>
       ${act.length ? `<div class="rrow rfchips"><span class="rlbl">Filtros activos</span>${act.map(([k, l]) => `<span class="rfchip">${esc(l)}<button data-rclr="${k}" title="Quitar filtro">×</button></span>`).join('')}<button class="lnk" data-rx="reset">Limpiar todo</button></div>` : ''}
     </div>
     <div class="rkpis">${kpis}</div>
     <div class="rbar2">
-      ${L ? '' : `<span class="rlbl">Vista</span><div class="seg rpre">${RPRESETS.map(([n]) => `<button data-rpre="${esc(n)}" class="${preset && preset[0] === n ? 'on' : ''}">${n}</button>`).join('')}</div>`}
+      ${L ? '' : `<span class="rlbl">Vista</span><div class="seg rpre">${PRS.map(([n]) => `<button data-rpre="${esc(n)}" class="${preset && preset[0] === n ? 'on' : ''}">${n}</button>`).join('')}</div>`}
       <span class="grow"></span>
       <button class="btn ${UI.repCols ? 'on' : ''}" data-rx="cols">☰ Columnas <span class="rpcnt">${cols.length}/${colsDef.length}</span></button>
     </div>
@@ -1616,7 +1634,7 @@ function renderReports() {
     <div class="wl-wrap" id="repTable"><table class="tbl rtab"><thead><tr>${cols.map(k => `<th data-sort="${k}" class="${NUMC.has(k) ? 'num' : ''}">${colsDef.find(c => c[0] === k)[1]}${sk === k ? (F.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
       <tbody>${body || `<tr><td colspan="${cols.length}" class="empty">Ningún resultado con estos filtros${act.length ? ' · <button class="lnk" data-rx="reset">Limpiar filtros</button>' : ''}</td></tr>`}</tbody>
       ${rows.length ? `<tfoot>${totRow(rows, 'Total')}</tfoot>` : ''}</table></div>
-    <p class="rfoot">${rows.length} ${L ? 'registros' : 'tareas'} · Clic en un encabezado para ordenar · Clic en una fila para abrir la tarea · Los filtros se guardan con el proyecto.</p></div>`;
+    <p class="rfoot">${rows.length} ${K ? 'riesgos' : L ? 'registros' : 'tareas'} · Clic en un encabezado para ordenar · Clic en una fila para abrir ${K ? 'el riesgo' : 'la tarea'} ·${K ? ' Período: riesgos con identificación, revisión o acciones en las fechas ·' : ''} Los filtros se guardan con el proyecto.</p></div>`;
   const m = $('#main');
   $$('[data-ind]', m).forEach(x => x.indeterminate = true);
   const setF = (k, v) => { F[k] = v; save(); renderReports(); };
@@ -1628,30 +1646,31 @@ function renderReports() {
     else if (el.dataset.rcg) { const ks = groupsDef.find(g => g[0] === el.dataset.rcg)[1]; setCols(el.checked ? [...cols, ...ks] : cols.filter(x => !ks.includes(x))); } };
   m.oninput = e => { if (e.target.dataset.rf === 'q') { clearTimeout(m._qt); m._qt = setTimeout(() => { setF('q', e.target.value); const n = $('[data-rf="q"]'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); } };
   m.onclick = e => {
-    const k = e.target.closest('[data-kind]'); if (k) return setF('kind', k.dataset.kind);
+    const k = e.target.closest('[data-kind]'); if (k) { if (k.dataset.kind !== F.kind) { F.group = ''; F.sort = ''; } return setF('kind', k.dataset.kind); }
     const s = e.target.closest('[data-sort]'); if (s) { if (F.sort === s.dataset.sort) F.dir = -F.dir; else { F.sort = s.dataset.sort; F.dir = 1; } save(); return renderReports(); }
     const pr = e.target.closest('[data-rper]'); if (pr) { const v = pr.dataset.rper; F.per = v; if (!v) { F.from = ''; F.to = ''; } save(); return renderReports(); }
     const q = e.target.closest('[data-rq]'); if (q) { const [kk, v] = q.dataset.rq.split(':'); return setF(kk, F[kk] === v ? '' : v); }
     const c = e.target.closest('[data-rclr]'); if (c) { const kk = c.dataset.rclr, d = repDefaults();
       if (kk === 'per') { F.per = ''; F.from = ''; F.to = ''; } else if (kk === 'pr') { F.pmin = 0; F.pmax = 100; } else F[kk] = d[kk]; save(); return renderReports(); }
-    const p = e.target.closest('[data-rpre]'); if (p) return setCols(RPRESETS.find(x => x[0] === p.dataset.rpre)[1]);
-    const ca = e.target.closest('[data-rca]'); if (ca) { const a = ca.dataset.rca; return setCols(a === 'all' ? allKeys : a === 'def' ? (L ? repDefaults().lcols : repDefaults().cols) : (L ? ['date', 'name', 'q'] : ['wbs', 'name'])); }
+    const p = e.target.closest('[data-rpre]'); if (p) return setCols(PRS.find(x => x[0] === p.dataset.rpre)[1]);
+    const ca = e.target.closest('[data-rca]'); if (ca) { const a = ca.dataset.rca; return setCols(a === 'all' ? allKeys : a === 'def' ? (K ? repDefaults().kcols : L ? repDefaults().lcols : repDefaults().cols) : (K ? ['code', 'name', 'resl'] : L ? ['date', 'name', 'q'] : ['wbs', 'name'])); }
     const x = e.target.closest('[data-rx]');
     if (x) { const a = x.dataset.rx;
-      if (a === 'reset') { P.report = Object.assign(repDefaults(), { kind: F.kind, cols: F.cols, lcols: F.lcols, group: F.group, sort: F.sort, dir: F.dir }); save(); return renderReports(); }
+      if (a === 'reset') { P.report = Object.assign(repDefaults(), { kind: F.kind, cols: F.cols, lcols: F.lcols, kcols: F.kcols, group: F.group, sort: F.sort, dir: F.dir }); save(); return renderReports(); }
       if (a === 'adv') { UI.repAdv = !UI.repAdv; save(); return renderReports(); }
       if (a === 'cols') { UI.repCols = !UI.repCols; return renderReports(); }
-      if (a === 'csv') return repCSV(rows, cols, colsDef, L);
-      if (a === 'print') return repPrint(F, L); }
-    const r = e.target.closest('tr[data-id]'); if (r) openDrawer(r.dataset.id);
+      if (a === 'csv') return repCSV(rows, cols, colsDef, K ? 'risk' : L);
+      if (a === 'print') return repPrint(F, K ? 'risk' : L); }
+    const r = e.target.closest('tr[data-id]'); if (r && K) { const pid = r.dataset.pid; if (ALL() || pid !== P.id) openProject(pid); return rkEdit(r.dataset.id); }
+    if (r) openDrawer(r.dataset.id);
   };
 }
 function repSummary(F, L) { return repActive(F, L).map(a => a[1]).join(' · ') || 'Sin filtros'; }
 function repCSV(rows, cols, colsDef, L) {
   const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-  const val = (k, v) => v == null ? '' : ['start', 'end', 'bls', 'ble', 'date'].includes(k) ? fmtD(v) : typeof v === 'number' ? String(v).replace('.', ',') : v;
+  const val = (k, v) => v == null ? '' : ['start', 'end', 'bls', 'ble', 'date', 'di', 'dr'].includes(k) ? fmtD(v) : typeof v === 'number' ? String(v).replace('.', ',') : v;
   const lines = [cols.map(k => colsDef.find(c => c[0] === k)[1]), ...rows.map(r => cols.map(k => val(k, r[k])))];
-  download(fname('csv').replace(/\.csv$/, ` - informe ${L ? 'ejecución' : 'tareas'}.csv`), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+  download(fname('csv').replace(/\.csv$/, ` - informe ${L === 'risk' ? 'riesgos' : L ? 'ejecución' : 'tareas'}.csv`), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
 }
 function repPrint(F, L) {
   const tbl = $('#repTable').innerHTML, f = document.createElement('iframe');
@@ -1660,7 +1679,7 @@ function repPrint(F, L) {
   d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(P.name)} - Informe</title><style>@page{size:landscape;margin:10mm}body{font:11px "Segoe UI",Arial,sans-serif;color:#1e293b}
     h1{font-size:16px;margin:0 0 2px}p{margin:0 0 10px;color:#64748b}table{border-collapse:collapse;width:100%}th,td{border:1px solid #e2e8f0;padding:4px 6px;text-align:left}th{background:#f1f5f9}
     .num{text-align:right}.grp td{background:#e2e8f0;font-weight:700}.tot td{font-weight:700;background:#f8fafc}</style></head><body>
-    <h1>${esc(P.name)} · Informe de ${L ? 'registro de ejecución' : 'tareas'}</h1><p>${esc(repSummary(F, L))} · Generado ${fmtL(todayDay())}</p>${tbl}</body></html>`); d.close();
+    <h1>${esc(P.name)} · Informe de ${L === 'risk' ? 'riesgos (ISO 31000)' : L ? 'registro de ejecución' : 'tareas'}</h1><p>${esc(repSummary(F, L))} · Generado ${fmtL(todayDay())}</p>${tbl}</body></html>`); d.close();
   setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 2000); }, 300);
 }
 
@@ -3128,6 +3147,68 @@ function rkOpeWeek(cut) { // acciones de tratamiento y revisiones vencidas o con
   return out.length ? `<div class="wl-wrap" style="max-height:340px"><table class="tbl db-t"><thead><tr><th>Fecha</th><th>Tipo</th><th>Riesgo</th><th>Detalle</th><th>Responsable</th><th>Estado</th></tr></thead><tbody>${out.slice(0, 25).map(x => `<tr class="db-link" data-rkid="${x.it.id}" data-rkp="${x.p.id}">
     <td class="${x.d < cut ? 'due late' : ''}">${fmtD(x.d)}${x.d < cut ? ' · vencida' : ''}</td><td><span class="tag" style="${x.k === 'Acción' ? 'background:#ffedd5;color:#9a3412' : 'background:#ede9fe;color:#5b21b6'}">${x.k}</span></td><td><b>${esc(x.it.code)}</b> ${esc(x.it.name)}</td><td>${esc(x.det)}</td><td>${esc(x.r || '—')}</td><td>${x.st}</td></tr>`).join('')}</tbody></table></div>`
     : '<div class="empty" style="color:#059669">Sin acciones ni revisiones de riesgo pendientes esta semana</div>';
+}
+
+/* --- riesgos en el módulo Informes --- */
+const KCOLS = [['code', 'Código'], ['proj', 'Proyecto'], ['name', 'Riesgo (evento)'], ['rtype', 'Tipo'], ['cat', 'Categoría'], ['cause', 'Causa'], ['cons', 'Consecuencia'], ['obj', 'Objetivos afectados'],
+  ['task', 'Tarea / fase'], ['phase', 'Fase'], ['owner', 'Responsable'], ['p0', 'P inh.'], ['i0', 'I inh.'], ['inh', 'Nivel inh.'], ['inhl', 'Valoración inh.'], ['controls', 'Controles existentes'], ['ce', 'Eficacia controles'],
+  ['p', 'P res.'], ['i', 'I res.'], ['res', 'Nivel res.'], ['resl', 'Valoración res.'], ['apt', 'Fuera del nivel aceptable'], ['tr', 'Opción de tratamiento'], ['acts', 'Acciones'], ['acn', 'N.º acciones'], ['acd', 'Acciones hechas'],
+  ['acl', 'Acciones vencidas'], ['rcost', 'Costo tratamiento'], ['pt', 'P obj.'], ['it', 'I obj.'], ['tgt', 'Nivel obj.'], ['tgtl', 'Valoración obj.'], ['st', 'Estado'], ['di', 'Identificado'], ['dr', 'Próx. revisión'], ['rvl', 'Revisión vencida'], ['notes', 'Observaciones']];
+const KGROUPS = [
+  ['Identificación (6.4.2)', ['code', 'proj', 'name', 'rtype', 'cat', 'cause', 'cons', 'obj', 'task', 'phase', 'owner']],
+  ['Análisis · inherente (6.4.3)', ['p0', 'i0', 'inh', 'inhl', 'controls', 'ce']],
+  ['Valoración · residual (6.4.4)', ['p', 'i', 'res', 'resl', 'apt']],
+  ['Tratamiento (6.5)', ['tr', 'acts', 'acn', 'acd', 'acl', 'rcost', 'pt', 'it', 'tgt', 'tgtl']],
+  ['Seguimiento (6.6)', ['st', 'di', 'dr', 'rvl', 'notes']]];
+const KPRESETS = [
+  ['Registro', ['code', 'name', 'cat', 'task', 'owner', 'inh', 'res', 'resl', 'tr', 'st']],
+  ['Matriz P × I', ['code', 'name', 'p0', 'i0', 'inh', 'inhl', 'p', 'i', 'res', 'resl', 'pt', 'it', 'tgt']],
+  ['Causa y efecto', ['code', 'name', 'cause', 'cons', 'obj', 'cat']],
+  ['Tratamiento', ['code', 'name', 'resl', 'apt', 'tr', 'acts', 'acn', 'acd', 'acl', 'rcost', 'tgtl']],
+  ['Seguimiento', ['code', 'name', 'owner', 'resl', 'st', 'di', 'dr', 'rvl']]];
+const KCONDS = [['', 'Cualquiera'], ['over', 'Fuera del nivel aceptable'], ['lateA', 'Con acciones vencidas'], ['revL', 'Revisión vencida'], ['noPlan', 'Sin plan de tratamiento'], ['ma', 'Materializados']];
+const KDATE = new Set(['di', 'dr']);
+function rkRepRows(F, from, to, q) {
+  const tdy = todayDay(), ph = F.phase && byId(F.phase);
+  return rkScope().filter(({ it, p }) => {
+    if (ph && rkPhase(it, p) !== ph.name) return false;
+    if (F.rtype && (it.type || 'a') !== F.rtype) return false; if (F.rcat && it.cat !== F.rcat) return false;
+    if (F.rst && (F.rst === 'act' ? !rkAct(it) : (it.st || 'id') !== F.rst)) return false;
+    if (F.rlv && !(F.rlv === 'EA' ? ['E', 'A'].includes(rkLv(rkSc(it, 'res'))[0]) : rkLv(rkSc(it, 'res'))[0] === F.rlv)) return false;
+    const op = (it.acts || []).filter(a => a.st === 'p' || a.st === 'e');
+    if (F.rcond === 'over' && !rkOver(it, p)) return false; if (F.rcond === 'lateA' && !op.some(a => a.d != null && a.d < tdy)) return false;
+    if (F.rcond === 'revL' && !rkRevLate(it)) return false; if (F.rcond === 'ma' && it.st !== 'ma') return false;
+    if (F.rcond === 'noPlan' && !(rkAct(it) && !(it.acts || []).some(a => a.st !== 'x'))) return false;
+    if (from != null || to != null) { const ds = [it.di, it.dr, ...(it.acts || []).map(a => a.d)].filter(d => d != null); if (!ds.some(d => (from == null || d >= from) && (to == null || d <= to))) return false; }
+    if (q && ![it.code, it.name, it.cause, it.cons, it.owner, it.controls, it.notes].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  }).map(({ it, p }) => { const A = (it.acts || []).filter(a => a.st !== 'x'), [pr, ir] = rkPI(it, 'res'), [po, io] = rkPI(it, 'obj');
+    return { id: it.id, pid: p.id, code: it.code, proj: p.name, name: it.name, rtype: it.type === 'o' ? 'Oportunidad' : 'Amenaza', cat: rkL(RK_CAT, it.cat), cause: it.cause || '', cons: it.cons || '',
+      obj: (it.obj || []).map(k => rkL(RK_OBJ, k)).join(', '), task: rkTaskName(it, p) || 'Todo el proyecto', phase: rkPhase(it, p), owner: it.owner || '',
+      p0: it.p0 || null, i0: it.i0 || null, inh: rkSc(it, 'inh') || null, inhl: rkLv(rkSc(it, 'inh'))[1], controls: it.controls || '', ce: it.ce ? rkL(RK_CE, it.ce) : '',
+      p: pr || null, i: ir || null, res: rkSc(it, 'res') || null, resl: rkLv(rkSc(it, 'res'))[1], apt: rkOver(it, p) ? 'Sí' : 'No', tr: it.tr ? rkL(RK_TR, it.tr) : '',
+      acts: A.map(a => `${a.a} [${rkL(RK_AS, a.st)}${a.r ? ', ' + a.r : ''}${a.d != null ? ', ' + fmtD(a.d) : ''}]`).join(' | '), acn: A.length, acd: A.filter(a => a.st === 'h').length,
+      acl: A.filter(a => (a.st === 'p' || a.st === 'e') && a.d != null && a.d < tdy).length, rcost: A.reduce((s, a) => s + (+a.c || 0), 0) || null,
+      pt: po || null, it: io || null, tgt: rkSc(it, 'obj') || null, tgtl: rkLv(rkSc(it, 'obj'))[1], st: rkL(RK_ST, it.st || 'id'), di: it.di ?? null, dr: it.dr ?? null, rvl: rkRevLate(it) ? 'Sí' : 'No', notes: it.notes || '',
+      _lv: rkLv(rkSc(it, 'res')), _act: rkAct(it), _type: it.type || 'a' }; });
+}
+function rkRepKpis(rows, kpi) {
+  const act = rows.filter(r => r._act), thr = act.filter(r => r._type !== 'o'), ea = thr.filter(r => r._lv[0] === 'E' || r._lv[0] === 'A').length;
+  const over = rows.filter(r => r.apt === 'Sí').length, lateA = rows.reduce((s, r) => s + r.acl, 0), revL = rows.filter(r => r.rvl === 'Sí').length;
+  const exp = thr.length ? (Math.round(thr.reduce((s, r) => s + (r.res || 0), 0) / thr.length * 10) / 10).toLocaleString('es-CO') : '—';
+  const acn = rows.reduce((s, r) => s + r.acn, 0), acd = rows.reduce((s, r) => s + r.acd, 0);
+  return kpi('Riesgos', rows.length, `${act.length} activos`) + kpi('Extremos y altos', ea, 'nivel residual', ea ? 'bad' : '') + kpi('Fuera del nivel aceptable', over, 'requieren tratamiento', over ? 'bad' : '')
+    + kpi('Exposición media', exp, 'P × I residual') + kpi('Acciones hechas', acn ? Math.round(acd / acn * 100) + '%' : '—', `${acd} de ${acn}`) + kpi('Acciones vencidas', lateA, revL ? `${revL} revisiones vencidas` : '', lateA ? 'bad' : '');
+}
+// riesgos que aplican a una tarea (la propia, sus fases superiores y, en una fase, sus tareas)
+let RKTM = null;
+function rkTaskMap() { const m = {}; rkScope().forEach(({ it, p }) => { if (!it.task || !rkAct(it)) return; (m[p.id + ':' + it.task] = m[p.id + ':' + it.task] || []).push(it); }); return m; }
+function rkTaskCols(t) {
+  const m = RKTM || (RKTM = rkTaskMap()), pid = t._src || P.id, ids = new Set(); let x = t; while (x) { ids.add(x.id); x = x.parent && byId(x.parent); }
+  const walk = id => (R[id] ? R[id].kids : []).forEach(k => { ids.add(k); walk(k); }); walk(t.id);
+  const xs = [...ids].flatMap(id => m[pid + ':' + id] || []).filter(it => it.type !== 'o'); if (!xs.length) return { rkn: null, rkmax: '', rkcodes: '' };
+  const mx = Math.max(...xs.map(it => rkSc(it, 'res')));
+  return { rkn: xs.length, rkmax: `${mx} · ${rkLv(mx)[1]}`, rkcodes: xs.sort((a, b) => rkSc(b, 'res') - rkSc(a, 'res')).map(it => it.code).join(', ') };
 }
 
 /* ---------- plantilla por defecto ---------- */
