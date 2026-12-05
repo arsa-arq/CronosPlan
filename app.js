@@ -221,7 +221,7 @@ function load() {
 let saveT;
 function save() {
   GVER++; if (DB.projects) catMigrate();
-  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, cvw: UI.cvw, ceac: UI.ceac, carea: UI.carea, cgr: UI.cgr, cser: UI.cser, geoCol: UI.geoCol, repAdv: UI.repAdv, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
+  DB.ui = { q: 1, bd: UI.bd, dlv: UI.dlv, darea: UI.darea, cvw: UI.cvw, ceac: UI.ceac, carea: UI.carea, cgr: UI.cgr, cser: UI.cser, geoCol: UI.geoCol, rkv: UI.rkv, rkm: UI.rkm, rkf: UI.rkf, repAdv: UI.repAdv, sideW: UI.sideW, view: UI.view, showCrit: UI.showCrit, showBase: UI.showBase, gridW: UI.gridW, drW: UI.drW };
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
@@ -360,7 +360,7 @@ function render(keepView) {
   renderToolbar();
   if (UI.view === 'res' || UI.view === 'dash') UI.view = 'kpi'; if (UI.view === 'rcs') UI.view = 'cfgpe';
   const v = UI.view;
-  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (CFG_V[v]) renderCfg(CFG_V[v]); else renderDashboard();
+  if (v === 'gantt') renderGantt(); else if (v === 'board') renderBoard(); else if (v === 'kpi') renderDashboard(); else if (v === 'rep') renderReports(); else if (v === 'cost') renderCosts(); else if (v === 'geo') renderGeo(); else if (v === 'risk') renderRisk(); else if (CFG_V[v]) renderCfg(CFG_V[v]); else renderDashboard();
   renderDrawer();
 }
 function uiMut(fn) { if (ALL()) { fn(); compute(); render(); } else mutate(fn); }
@@ -795,7 +795,7 @@ function renderDrawer() {
       <span>Holgura total</span><b>${r.float} días ${r.crit ? '<span class="tag" style="background:#ffe4e6;color:#be123c">Crítica</span>' : ''}</b>
       ${bl ? `<span>Línea base</span><b>${fmtD(bl.s)} – ${fmtD(bl.e)}</b><span>Variación fin</span><b style="color:${wi(endDay(r)) - wi(bl.e) > 0 ? 'var(--crit)' : '#059669'}">${(() => { const v = wi(endDay(r)) - wi(bl.e); return (v > 0 ? '+' : '') + v; })()} días</b>` : ''}
       ${sum ? `<span>Tareas</span><b>${r.done} de ${r.cnt} completadas</b>` : ''}
-    </div>`)}
+    </div>${rkDrawer(t)}`)}
     <div style="margin-top:16px;display:flex;justify-content:space-between"><button class="btn danger" data-del>Eliminar</button><button class="btn" data-close>Cerrar</button></div>
   </div>`;
   dr.classList.add('open'); if (keep) dr.querySelector('.dr-b').scrollTop = keep; drLayout(true);
@@ -857,6 +857,7 @@ function onDrawer(e) {
     if (el.closest('[data-lgadd]')) { const q = parseFloat($('#lgQ').value), d = toDay($('#lgD').value); if (!q) return toast('Escriba la cantidad ejecutada');
       if (!(+t.qp > 0)) toast('Sin cantidad programada: el registro no cambia el avance'); return mutate(() => addExec(t, q, d ?? todayDay())); }
     if (el.closest('[data-geoclr]')) return mutate(() => { t.lat = t.lon = null; });
+    const ro = el.closest('[data-rkopen]'); if (ro) { UI.rkv = 'reg'; setView('risk'); return rkEdit(ro.dataset.rkopen); }
     if (el.closest('[data-geomap]')) { setView('geo'); setTimeout(() => geoFocus(t.id), 400); return; }
     const dx = el.closest('[data-dx]'); if (dx) return mutate(() => t.deps.splice(+dx.dataset.dx, 1));
     return;
@@ -1183,6 +1184,7 @@ function renderDashboard() {
     if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); }
     const b = e.target.closest('[data-dlv]'); if (b) { UI.dlv = b.dataset.dlv; save(); return render(); }
     const p = e.target.closest('[data-dprj]'); if (p) { UI.dlv = 'est'; return openProject(p.dataset.dprj); }
+    if (e.target.closest('[data-gorisk]')) { e.preventDefault(); UI.rkv = 'mat'; return setView('risk'); }
     const t = e.target.closest('[data-id]'); if (t && byId(t.dataset.id)) openDrawer(t.dataset.id);
   };
   const svg = $('#scurve'); if (svg) {
@@ -1301,6 +1303,7 @@ function dbEst(cut) {
       ${dCard('Ejecución presupuestal por categoría', cats)}
       ${dCard('Hitos', hit)}
       ${dCard('Riesgos y ruta crítica', risks)}
+      ${dCard('Riesgos ISO 31000 <small>registro de riesgos del proyecto</small>', rkDash())}
       ${C.leaves.length ? dCard('Curva S física (cantidades)', dwSCurve(C).replace(/^<h3>[^<]*<\/h3>/, ''), 'w2') : ''}
     </div>`;
 }
@@ -2719,6 +2722,356 @@ function geoCSV() {
   const rows = [['EDT', 'Tarea', 'Categoría', 'Latitud (GMS)', 'Longitud (GMS)', 'Latitud (decimal)', 'Longitud (decimal)', 'Inicio', 'Fin', 'Avance %', 'Estado']];
   pts.forEach(t => { const r = R[t.id]; rows.push([r.wbs, t.name, geoCat(t)[1], fmtDMS(t.lat, true), fmtDMS(t.lon, false), hasLL(t) ? t.lat : '', hasLL(t) ? t.lon : '', fmtD(startDay(r)), fmtD(endDay(r)), t.progress, (STATUS.find(s => s[0] === t.status) || STATUS[0])[1]]); });
   download(fname('csv').replace(/\.csv$/, ' - geoespacial.csv'), '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+
+/* =====================================================================
+   Módulo de RIESGOS · metodología ISO 31000:2018 (gestión del riesgo)
+   Proceso: alcance, contexto y criterios → evaluación del riesgo
+   (identificación, análisis, valoración) → tratamiento → seguimiento y
+   revisión, con registro e informe. Datos por proyecto en P.risk.
+   ===================================================================== */
+const RK_P = [[1, 'Rara', 'Puede ocurrir solo en circunstancias excepcionales (< 10 %)'], [2, 'Improbable', 'Podría ocurrir alguna vez (10–30 %)'],
+  [3, 'Posible', 'Puede ocurrir durante el proyecto (30–50 %)'], [4, 'Probable', 'Ocurrirá en la mayoría de los casos (50–80 %)'], [5, 'Casi cierta', 'Se espera que ocurra (> 80 %)']];
+const RK_I = [[1, 'Insignificante', 'Retraso < 1 día · sobrecosto < 1 % · sin lesiones ni daño ambiental'], [2, 'Menor', 'Retraso 1–5 días · sobrecosto 1–3 % · primeros auxilios · daño ambiental puntual'],
+  [3, 'Moderado', 'Retraso 5–15 días · sobrecosto 3–10 % · lesión con incapacidad · reproceso de entregables'], [4, 'Mayor', 'Retraso 15–30 días · sobrecosto 10–20 % · lesión grave · daño ambiental reversible · reclamo del cliente'],
+  [5, 'Catastrófico', 'Retraso > 30 días · sobrecosto > 20 % · fatalidad · daño irreversible · pérdida del contrato']];
+const RK_LV = [['B', 'Bajo', 1, 4, '#16a34a', 'Aceptable: se gestiona con procedimientos rutinarios'], ['M', 'Moderado', 5, 9, '#ca8a04', 'Tolerable: requiere controles y seguimiento periódico'],
+  ['A', 'Alto', 10, 14, '#ea580c', 'Requiere tratamiento y atención de la dirección del proyecto'], ['E', 'Extremo', 15, 25, '#dc2626', 'Inaceptable: acción inmediata, puede detener la actividad']];
+const RK_CAT = [['geo', 'Geotécnico / geológico'], ['tec', 'Técnico / operativo'], ['sst', 'Seguridad y salud (SST)'], ['amb', 'Ambiental'], ['soc', 'Social / comunidades'],
+  ['leg', 'Contractual / legal'], ['fin', 'Financiero'], ['cli', 'Clima / naturaleza'], ['log', 'Logística / suministros'], ['cal', 'Calidad'], ['rec', 'Recursos (personal / equipos)']];
+const RK_OBJ = [['pla', 'Plazo'], ['cos', 'Costo'], ['cal', 'Calidad'], ['sst', 'SST'], ['amb', 'Ambiente'], ['rep', 'Reputación']];
+const RK_TR = [['', 'Sin definir'], ['evi', 'Evitar el riesgo'], ['opo', 'Asumir o aumentar (oportunidad)'], ['fue', 'Eliminar la fuente'], ['pro', 'Modificar la probabilidad'],
+  ['con', 'Modificar las consecuencias'], ['com', 'Compartir (contratos, seguros)'], ['ret', 'Retener (decisión informada)']];
+const RK_ST = [['id', 'Identificado', '#64748b'], ['an', 'Analizado', '#0ea5e9'], ['tr', 'En tratamiento', '#f97316'], ['mo', 'En seguimiento', '#8b5cf6'], ['ma', 'Materializado', '#dc2626'], ['ce', 'Cerrado', '#16a34a']];
+const RK_CE = [['', 'Sin evaluar'], ['ef', 'Eficaz'], ['pa', 'Parcialmente eficaz'], ['de', 'Débil'], ['no', 'Inexistente']];
+const RK_AS = [['p', 'Pendiente'], ['e', 'En curso'], ['h', 'Hecha'], ['x', 'Cancelada']];
+const RKV = [['ctx', '1 · Contexto y criterios'], ['reg', '2 · Identificación y análisis'], ['mat', '3 · Valoración (matriz)'], ['tra', '4 · Tratamiento'], ['seg', '5 · Seguimiento e informe']];
+const rkLv = s => RK_LV.find(l => s >= l[2] && s <= l[3]) || RK_LV[0];
+const rkL = (a, k) => (a.find(x => x[0] === k) || ['', '—'])[1];
+const rkBadge = (p, i, sm) => { if (!p || !i) return '<span class="rk-b none">—</span>'; const s = p * i, l = rkLv(s); return `<span class="rk-b" style="background:${l[4]}" title="P${p} × I${i} = ${s} · ${l[1]}">${s}${sm ? '' : ' · ' + l[1]}</span>`; };
+function rkDB(p) { p = p || P; const r = p.risk = p.risk || {}; r.ctx = r.ctx || {}; r.items = r.items || []; r.ap = r.ap || 9; r.cp = r.cp || {}; r.ci = r.ci || {}; r.seq = r.seq || r.items.length; return r; }
+const rkAct = it => it.st !== 'ce';
+const rkSc = (it, w) => w === 'inh' ? (it.p0 || 0) * (it.i0 || 0) : w === 'obj' ? (it.pt || it.p || 0) * (it.it || it.i || 0) : (it.p || it.p0 || 0) * (it.i || it.i0 || 0);
+const rkPI = (it, w) => w === 'inh' ? [it.p0, it.i0] : w === 'obj' ? [it.pt || it.p, it.it || it.i] : [it.p || it.p0, it.i || it.i0];
+function rkScope() { // [{it, p}] de los proyectos del alcance (uno o el combinado)
+  const ps = ALL() ? DB.projects.filter(p => inAll().includes(p.id)) : [DB.projects.find(p => p.id === P.id) || P];
+  return ps.flatMap(p => rkDB(p).items.map(it => ({ it, p })));
+}
+function rkTaskName(it, p) { if (!it.task) return ''; const t = (p.tasks || []).find(x => x.id === it.task); return t ? t.name : ''; }
+function rkOver(it, p) { return rkAct(it) && it.type !== 'o' && rkSc(it, 'res') > rkDB(p).ap; }
+function rkRevLate(it) { return rkAct(it) && it.dr != null && it.dr < todayDay(); }
+function rkF() { const F = UI.rkf = UI.rkf || {}; return F; }
+function rkFiltered() {
+  const F = rkF(), q = (F.q || '').trim().toLowerCase();
+  return rkScope().filter(({ it, p }) => (!q || [it.code, it.name, it.cause, it.cons, it.owner, rkTaskName(it, p)].join(' ').toLowerCase().includes(q))
+    && (!F.cat || it.cat === F.cat) && (!F.type || (it.type || 'a') === F.type) && (!F.st || (F.st === 'act' ? rkAct(it) : it.st === F.st))
+    && (!F.lv || rkLv(rkSc(it, 'res'))[0] === F.lv) && (!F.ph || rkPhase(it, p) === F.ph));
+}
+function rkPhase(it, p) { if (!it.task) return ''; let t = (p.tasks || []).find(x => x.id === it.task); if (!t) return ''; while (t.parent) { const u = p.tasks.find(x => x.id === t.parent); if (!u) break; t = u; } return t.name; }
+
+/* --- vista principal --- */
+function renderRisk() {
+  const vw = RKV.some(x => x[0] === UI.rkv) ? UI.rkv : (UI.rkv = 'reg');
+  const main = $('#main'), pg = main.querySelector('.page'), py = pg ? pg.scrollTop : 0;
+  const L = rkScope(), act = L.filter(x => rkAct(x.it)), over = act.filter(x => rkOver(x.it, x.p)).length;
+  let body = '';
+  try { body = vw === 'ctx' ? rkCtx() : vw === 'reg' ? rkReg() : vw === 'mat' ? rkMat() : vw === 'tra' ? rkTra() : rkSeg(); }
+  catch (err) { console.error(err); body = `<div class="empty">No fue posible mostrar el módulo de riesgos: ${esc(err.message)}</div>`; }
+  main.innerHTML = `<div class="page db rsk">
+    <div class="db-top"><div class="db-sel rk-sel" role="tablist" aria-label="Etapas ISO 31000">${RKV.map(([k, l]) => `<button data-rkv="${k}" class="${k === vw ? 'on' : ''}" role="tab" aria-selected="${k === vw}">${l}</button>`).join('')}</div>
+      <label class="db-f">Proyecto <select class="in" data-rkprj><option value="${ALLID}" ${ALL() ? 'selected' : ''}>Todos los proyectos</option>${DB.projects.map(p => `<option value="${p.id}" ${!ALL() && p.id === P.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <span class="grow"></span>${ALL() ? '' : '<button class="btn" data-rktpl title="Agrega riesgos típicos de un estudio geotécnico para ajustarlos">Riesgos sugeridos</button><button class="btn primary" data-rknew>+ Nuevo riesgo</button>'}<button class="btn" data-rkcsv>Excel (CSV)</button></div>
+    <div class="db-hd"><h2>Gestión de riesgos · ${esc(ALL() ? `Consolidado de ${inAll().length} proyectos` : P.name)}</h2><span>ISO 31000:2018 · ${act.length} riesgo${act.length === 1 ? '' : 's'} activo${act.length === 1 ? '' : 's'}${over ? ` · <b style="color:var(--crit)">${over} fuera del nivel aceptable</b>` : ''}</span></div>
+    ${rkProc(vw)}
+    ${body}</div>`;
+  const pg2 = main.querySelector('.page'); if (pg2) pg2.scrollTop = py;
+  main.oninput = e => { const el = e.target; if (el.dataset.rkq != null) { rkF().q = el.value; clearTimeout(rkF._t); rkF._t = setTimeout(() => { renderRisk(); const n = $('[data-rkq]'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 250); } };
+  main.onchange = rkOnChange; main.onclick = rkOnClick;
+}
+function rkProc(vw) { // franja del proceso ISO 31000 (cláusula 6)
+  const st = [['ctx', 'Alcance, contexto y criterios', '6.3'], ['reg', 'Identificación', '6.4.2'], ['reg', 'Análisis', '6.4.3'], ['mat', 'Valoración', '6.4.4'], ['tra', 'Tratamiento', '6.5'], ['seg', 'Seguimiento y revisión', '6.6']];
+  return `<div class="rk-proc"><span class="rk-side">Comunicación y consulta (6.2)</span><div class="rk-steps">${st.map(([k, l, c], i) => `<button data-rkv="${k}" class="${k === vw ? 'on' : ''}"><small>${c}</small>${l}</button>${i < st.length - 1 ? '<i>›</i>' : ''}`).join('')}</div><span class="rk-side">Registro e informe (6.7)</span></div>`;
+}
+
+/* 1 · contexto y criterios */
+function rkCtx() {
+  if (ALL()) return '<div class="empty">El contexto y los criterios se definen por proyecto. Elija un proyecto en el selector.</div>';
+  const R0 = rkDB(), c = R0.ctx, ta = (k, l, ph) => `<div class="fld"><label>${l}</label><textarea class="in" rows="3" data-rkc="${k}" placeholder="${ph}">${esc(c[k] || '')}</textarea></div>`;
+  const mat = rkGrid(null, 'ref');
+  return `<div class="db-grid">
+    ${dCard('Alcance y contexto <small>ISO 31000 · 6.3</small>', `${ta('obj', 'Objetivos del proyecto', 'Qué debe lograr el proyecto (plazo, costo, calidad, seguridad)…')}${ta('alc', 'Alcance de la gestión del riesgo', 'Actividades, fases y decisiones cubiertas…')}
+      <div class="two">${ta('ext', 'Contexto externo', 'Cliente, normativa, comunidades, clima, mercado…')}${ta('int', 'Contexto interno', 'Capacidades, equipos, personal, procedimientos…')}</div>
+      ${ta('par', 'Partes interesadas (comunicación y consulta)', 'Cliente, interventoría, comunidad, autoridades, proveedores…')}`)}
+    ${dCard('Criterios del riesgo <small>nivel aceptable y matriz de referencia</small>', `
+      <div class="fld"><label>Nivel de riesgo aceptable (apetito)</label><select class="in" data-rkap>${[[4, 'Hasta Bajo (≤ 4)'], [9, 'Hasta Moderado (≤ 9)'], [14, 'Hasta Alto (≤ 14)']].map(([v, l]) => `<option value="${v}" ${R0.ap === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <small style="color:var(--muted)">Los riesgos con nivel residual mayor requieren tratamiento.</small></div>
+      <table class="tbl db-t"><thead><tr><th>Nivel</th><th>Rango</th><th>Respuesta</th></tr></thead><tbody>${RK_LV.map(l => `<tr><td><span class="rk-b" style="background:${l[4]}">${l[1]}</span></td><td>${l[2]}–${l[3]}</td><td>${l[5]}${l[3] > R0.ap ? '' : ' <span class="tag" style="background:#dcfce7;color:#166534">aceptable</span>'}</td></tr>`).join('')}</tbody></table>
+      <div style="margin-top:12px">${mat}</div>`)}
+    ${dCard('Escala de probabilidad <small>editable</small>', `<table class="tbl db-t"><thead><tr><th>Nivel</th><th>Descriptor</th><th>Criterio</th></tr></thead><tbody>${RK_P.map(([n, l, d]) => `<tr><td class="num"><b>${n}</b></td><td>${l}</td><td><input class="in" data-rkcp="${n}" value="${esc(R0.cp[n] ?? d)}"></td></tr>`).join('')}</tbody></table>`)}
+    ${dCard('Escala de impacto (consecuencia) <small>editable</small>', `<table class="tbl db-t"><thead><tr><th>Nivel</th><th>Descriptor</th><th>Criterio</th></tr></thead><tbody>${RK_I.map(([n, l, d]) => `<tr><td class="num"><b>${n}</b></td><td>${l}</td><td><input class="in" data-rkci="${n}" value="${esc(R0.ci[n] ?? d)}"></td></tr>`).join('')}</tbody></table>`)}
+  </div>`;
+}
+
+/* 2 · registro (identificación y análisis) */
+function rkReg() {
+  const F = rkF(), rows = rkFiltered().sort((a, b) => rkSc(b.it, 'res') - rkSc(a.it, 'res') || String(a.it.code).localeCompare(b.it.code));
+  const phs = [...new Set(rkScope().map(x => rkPhase(x.it, x.p)).filter(Boolean))];
+  const sel = (k, opts, all) => `<select class="in" data-rkf="${k}"><option value="">${all}</option>${opts.map(([v, l]) => `<option value="${v}" ${F[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const filt = `<div class="rk-filt"><label class="search">${ic('search')}<input data-rkq placeholder="Buscar riesgo, causa, responsable…" value="${esc(F.q || '')}"></label>
+    ${sel('type', [['a', 'Amenazas'], ['o', 'Oportunidades']], 'Amenazas y oportunidades')}${sel('cat', RK_CAT, 'Todas las categorías')}${sel('lv', RK_LV.map(l => [l[0], 'Residual ' + l[1]]), 'Todos los niveles')}
+    ${sel('st', [['act', 'Activos (no cerrados)'], ...RK_ST.map(s => [s[0], s[1]])], 'Todos los estados')}${phs.length ? sel('ph', phs.map(x => [x, x]), 'Todas las fases') : ''}
+    ${Object.keys(F).some(k => k !== '_t' && F[k]) ? '<button class="btn" data-rkclr>Limpiar</button>' : ''}</div>`;
+  if (!rkScope().length) return `${filt}<div class="empty">Aún no hay riesgos registrados.${ALL() ? '' : '<br><br><button class="btn primary" data-rknew>+ Nuevo riesgo</button> <button class="btn" data-rktpl>Cargar riesgos sugeridos (estudio geotécnico)</button>'}</div>`;
+  const tdy = todayDay();
+  return `${filt}<div class="db-card rk-tw"><table class="tbl db-t rk-t"><thead><tr><th>Código</th>${ALL() ? '<th>Proyecto</th>' : ''}<th>Riesgo (evento) · causa → consecuencia</th><th>Categoría</th><th>Tarea / fase</th><th>Responsable</th>
+    <th title="Riesgo inherente: sin considerar controles">Inherente</th><th>Controles</th><th title="Riesgo residual actual: con los controles existentes">Residual</th><th>Tratamiento</th><th class="num">Acciones</th><th>Estado</th><th>Próx. revisión</th></tr></thead><tbody>
+    ${rows.map(({ it, p }) => { const a = it.acts || [], ah = a.filter(x => x.st === 'h').length, tn = rkTaskName(it, p), ov = rkOver(it, p), st = RK_ST.find(s => s[0] === it.st) || RK_ST[0];
+      return `<tr class="db-link ${ov ? 'rk-ov' : ''}" data-rkid="${it.id}" data-rkp="${p.id}"><td><b>${esc(it.code)}</b>${it.type === 'o' ? '<br><span class="tag" style="background:#dbeafe;color:#1e40af">Oportunidad</span>' : ''}</td>${ALL() ? `<td>${esc(p.name)}</td>` : ''}
+        <td class="rk-desc"><b>${esc(it.name)}</b>${it.cause || it.cons ? `<small>${it.cause ? 'Causa: ' + esc(it.cause) : ''}${it.cause && it.cons ? ' → ' : ''}${it.cons ? 'Consecuencia: ' + esc(it.cons) : ''}</small>` : ''}</td>
+        <td>${rkL(RK_CAT, it.cat)}</td><td>${esc(tn || '—')}</td><td>${esc(it.owner || '—')}</td><td>${rkBadge(it.p0, it.i0)}</td><td>${rkL(RK_CE, it.ce || '')}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0)}${ov ? ' <b class="rk-warn" title="Supera el nivel aceptable: requiere tratamiento">!</b>' : ''}</td>
+        <td>${it.tr ? rkL(RK_TR, it.tr) : '—'}</td><td class="num">${a.length ? `${ah}/${a.length}` : '—'}</td><td><span class="tag" style="background:${st[2]}22;color:${st[2]}">${st[1]}</span></td>
+        <td class="${it.dr != null && it.dr < tdy && rkAct(it) ? 'due late' : ''}">${it.dr != null ? fmtD(it.dr) : '—'}</td></tr>`; }).join('') || `<tr><td colspan="13" class="empty">Ningún riesgo coincide con los filtros</td></tr>`}</tbody></table></div>
+    <p class="cv-note">Nivel = Probabilidad × Impacto (matriz 5 × 5). Inherente: antes de controles · Residual: con los controles existentes · <b>!</b> supera el nivel aceptable definido en los criterios. Clic en un riesgo para editarlo.</p>`;
+}
+
+/* 3 · valoración: matriz de calor */
+function rkGrid(list, w) { // list: [{it,p}] · w: inh | res | obj | ref
+  const cell = {}; (list || []).forEach(x => { const [p, i] = rkPI(x.it, w); if (p && i) (cell[p + '_' + i] = cell[p + '_' + i] || []).push(x); });
+  let h = '<div class="rk-mx"><div class="rk-yl">Probabilidad</div><div class="rk-g">';
+  for (let p = 5; p >= 1; p--) {
+    h += `<div class="rk-ax" title="${esc(RK_P[p - 1][2])}"><b>${p}</b> ${RK_P[p - 1][1]}</div>`;
+    for (let i = 1; i <= 5; i++) { const s = p * i, l = rkLv(s), xs = cell[p + '_' + i] || [];
+      h += `<div class="rk-c" style="background:${l[4]}${w === 'ref' ? 'cc' : xs.length ? '' : '55'}" title="P${p} × I${i} = ${s} · ${l[1]}">${w === 'ref' ? `<span class="rk-s">${s}</span>` : xs.length ? `<span class="rk-n">${xs.length}</span><div class="rk-cds">${xs.slice(0, 6).map(x => `<button data-rkid="${x.it.id}" data-rkp="${x.p.id}" title="${esc(x.it.name)}">${esc(x.it.code)}</button>`).join('')}${xs.length > 6 ? `<small>+${xs.length - 6}</small>` : ''}</div>` : ''}</div>`; }
+  }
+  h += `<div></div>${RK_I.map(([n, l, d]) => `<div class="rk-ax x" title="${esc(d)}"><b>${n}</b> ${l}</div>`).join('')}</div></div><div class="rk-xl">Impacto (consecuencia)</div>`;
+  return h;
+}
+function rkMat() {
+  const w = ['inh', 'res', 'obj'].includes(UI.rkm) ? UI.rkm : (UI.rkm = 'res');
+  const L = rkFiltered().filter(x => rkAct(x.it)), thr = L.filter(x => x.it.type !== 'o'), opp = L.filter(x => x.it.type === 'o');
+  const rank = thr.slice().sort((a, b) => rkSc(b.it, w) - rkSc(a.it, w));
+  const cnt = k => thr.filter(x => rkLv(rkSc(x.it, w))[0] === k).length;
+  const red = (() => { const a = thr.reduce((s, x) => s + rkSc(x.it, 'inh'), 0), b = thr.reduce((s, x) => s + rkSc(x.it, 'res'), 0); return a ? (1 - b / a) * 100 : null; })();
+  return `<div class="rk-filt"><div class="db-sel">${[['inh', 'Inherente'], ['res', 'Residual actual'], ['obj', 'Objetivo tras tratamiento']].map(([k, l]) => `<button data-rkm="${k}" class="${k === w ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <span style="color:var(--muted);font-size:12px">Riesgos activos · ${thr.length} amenaza${thr.length === 1 ? '' : 's'}${opp.length ? ` · ${opp.length} oportunidad${opp.length === 1 ? '' : 'es'}` : ''}</span></div>
+    <div class="kpis rk-k">${RK_LV.slice().reverse().map(l => dK(l[1], cnt(l[0]), `nivel ${l[2]}–${l[3]}`, cnt(l[0]) && l[0] !== 'B' ? l[4] : '')).join('')}
+      ${dK('Reducción por controles', red == null ? '—' : dPct(red), 'exposición inherente → residual', red != null && red > 0 ? '#059669' : '')}</div>
+    <div class="db-grid">
+      ${dCard(`Matriz de calor · amenazas <small>${w === 'inh' ? 'inherente' : w === 'res' ? 'residual actual' : 'objetivo tras tratamiento'}</small>`, rkGrid(thr, w))}
+      ${dCard('Priorización <small>valoración frente al nivel aceptable</small>', rank.length ? `<table class="tbl db-t"><thead><tr><th>Código</th><th>Riesgo</th><th>Inh.</th><th>Res.</th><th>Obj.</th><th>Decisión</th></tr></thead><tbody>${rank.map(({ it, p }) => { const ov = rkOver(it, p);
+        return `<tr class="db-link" data-rkid="${it.id}" data-rkp="${p.id}"><td><b>${esc(it.code)}</b></td><td>${esc(it.name)}</td><td>${rkBadge(it.p0, it.i0, 1)}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0, 1)}</td><td>${rkBadge(it.pt || it.p, it.it || it.i, 1)}</td>
+          <td>${ov ? `<span class="tag" style="background:#ffe4e6;color:#be123c">${it.tr ? 'Tratar · ' + rkL(RK_TR, it.tr) : 'Requiere tratamiento'}</span>` : '<span class="tag" style="background:#dcfce7;color:#166534">Aceptable · seguimiento</span>'}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Sin amenazas activas</div>')}
+      ${opp.length ? dCard('Oportunidades <small>riesgos positivos</small>', `<table class="tbl db-t"><thead><tr><th>Código</th><th>Oportunidad</th><th>Nivel</th><th>Tratamiento</th></tr></thead><tbody>${opp.map(({ it, p }) => `<tr class="db-link" data-rkid="${it.id}" data-rkp="${p.id}"><td><b>${esc(it.code)}</b></td><td>${esc(it.name)}</td><td>${rkBadge(...rkPI(it, w), 1)}</td><td>${it.tr ? rkL(RK_TR, it.tr) : '—'}</td></tr>`).join('')}</tbody></table>`, 'w2') : ''}
+    </div>`;
+}
+
+/* 4 · tratamiento: plan de acciones */
+function rkTra() {
+  const tdy = todayDay(), A = [];
+  rkFiltered().forEach(({ it, p }) => (it.acts || []).forEach((a, k) => A.push({ it, p, a, k })));
+  const open = A.filter(x => x.a.st === 'p' || x.a.st === 'e'), late = open.filter(x => x.a.d != null && x.a.d < tdy), done = A.filter(x => x.a.st === 'h').length;
+  const cost = A.filter(x => x.a.st !== 'x').reduce((s, x) => s + (+x.a.c || 0), 0), cur = (ALL() ? DB.projects[0] : P).currency || '$';
+  const noPlan = rkFiltered().filter(x => rkOver(x.it, x.p) && !(x.it.acts || []).some(a => a.st !== 'x'));
+  A.sort((x, y) => (x.a.st === 'h' || x.a.st === 'x') - (y.a.st === 'h' || y.a.st === 'x') || (x.a.d ?? 1e9) - (y.a.d ?? 1e9));
+  return `<div class="kpis rk-k">${dK('Acciones de tratamiento', A.length, `${open.length} abiertas`)}${dK('Completadas', A.length ? dPct(done / A.length * 100) : '—', `${done} de ${A.length}`, '#059669')}
+    ${dK('Vencidas', late.length, 'fecha compromiso superada', late.length ? 'var(--crit)' : '')}${dK('Costo del tratamiento', cur + ' ' + Math.round(cost).toLocaleString('es-CO'), 'acciones no canceladas')}
+    ${dK('Sin plan de tratamiento', noPlan.length, 'riesgos fuera del nivel aceptable', noPlan.length ? 'var(--crit)' : '')}</div>
+    ${noPlan.length ? `<div class="rk-alert">Riesgos que superan el nivel aceptable y no tienen acciones: ${noPlan.map(x => `<button class="btn" data-rkid="${x.it.id}" data-rkp="${x.p.id}">${esc(x.it.code)} · ${esc(x.it.name)}</button>`).join(' ')}</div>` : ''}
+    <div class="db-card rk-tw" style="margin-top:14px"><h4>Plan de tratamiento <small>ISO 31000 · 6.5.3</small></h4>${A.length ? `<table class="tbl db-t"><thead><tr><th>Riesgo</th>${ALL() ? '<th>Proyecto</th>' : ''}<th>Opción</th><th>Acción</th><th>Responsable</th><th>Fecha</th><th class="num">Costo</th><th>Estado</th></tr></thead><tbody>
+      ${A.map(({ it, p, a, k }) => `<tr><td class="db-link" data-rkid="${it.id}" data-rkp="${p.id}"><b>${esc(it.code)}</b> ${esc(it.name)}</td>${ALL() ? `<td>${esc(p.name)}</td>` : ''}<td>${it.tr ? rkL(RK_TR, it.tr) : '—'}</td><td>${esc(a.a)}</td><td>${esc(a.r || '—')}</td>
+        <td class="${a.d != null && a.d < tdy && (a.st === 'p' || a.st === 'e') ? 'due late' : ''}">${a.d != null ? fmtD(a.d) : '—'}</td><td class="num">${+a.c ? Math.round(a.c).toLocaleString('es-CO') : '—'}</td>
+        <td>${ALL() ? rkL(RK_AS, a.st) : `<select class="in" data-rkas="${it.id}:${k}" style="width:auto">${RK_AS.map(([v, l]) => `<option value="${v}" ${a.st === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin acciones de tratamiento. Ábralas desde cada riesgo (sección Tratamiento).</div>'}</div>`;
+}
+
+/* 5 · seguimiento, revisión e informe */
+function rkSeg() {
+  const L = rkFiltered(), act = L.filter(x => rkAct(x.it)), thr = act.filter(x => x.it.type !== 'o'), tdy = todayDay();
+  const ext = thr.filter(x => rkLv(rkSc(x.it, 'res'))[0] === 'E').length, hi = thr.filter(x => rkLv(rkSc(x.it, 'res'))[0] === 'A').length;
+  const over = thr.filter(x => rkOver(x.it, x.p)).length, revL = act.filter(x => rkRevLate(x.it)), mat = L.filter(x => x.it.st === 'ma');
+  const avg = w => thr.length ? thr.reduce((s, x) => s + rkSc(x.it, w), 0) / thr.length : null;
+  const byCat = RK_CAT.map(([k, l]) => { const xs = thr.filter(x => x.it.cat === k); return { l, v: xs.length, c: xs.length ? rkLv(Math.max(...xs.map(x => rkSc(x.it, 'res'))))[4] : '' }; }).filter(r => r.v).sort((a, b) => b.v - a.v);
+  const byObj = RK_OBJ.map(([k, l]) => ({ l, v: thr.filter(x => (x.it.obj || []).includes(k)).length })).filter(r => r.v).sort((a, b) => b.v - a.v);
+  const bySt = RK_ST.map(([k, l, c]) => ({ l, v: L.filter(x => (x.it.st || 'id') === k).length, c })).filter(r => r.v);
+  const byPh = {}; thr.forEach(x => { const ph = rkPhase(x.it, x.p) || 'Sin tarea asociada'; byPh[ph] = (byPh[ph] || 0) + rkSc(x.it, 'res'); });
+  const next = act.filter(x => x.it.dr != null).sort((a, b) => a.it.dr - b.it.dr).slice(0, 10);
+  const hist = L.flatMap(x => (x.it.rv || []).map(r => ({ x, r }))).sort((a, b) => b.r.d - a.r.d).slice(0, 12);
+  return `<div class="kpis rk-k">${dK('Riesgos activos', act.length, `${L.length - act.length} cerrados`)}${dK('Extremos / altos', `${ext} / ${hi}`, 'nivel residual', ext + hi ? 'var(--crit)' : '#059669')}
+    ${dK('Fuera del nivel aceptable', over, 'requieren tratamiento', over ? 'var(--crit)' : '#059669')}${dK('Exposición media', avg('res') == null ? '—' : (Math.round(avg('res') * 10) / 10).toLocaleString('es-CO'), `inherente ${avg('inh') == null ? '—' : (Math.round(avg('inh') * 10) / 10).toLocaleString('es-CO')} · objetivo ${avg('obj') == null ? '—' : (Math.round(avg('obj') * 10) / 10).toLocaleString('es-CO')}`)}
+    ${dK('Revisiones vencidas', revL.length, 'próxima revisión superada', revL.length ? 'var(--crit)' : '')}${dK('Materializados', mat.length, 'se convirtieron en problema', mat.length ? 'var(--crit)' : '')}</div>
+    <div class="db-grid">
+      ${dCard('Riesgos por categoría <small>color = peor nivel residual</small>', byCat.length ? dHB(byCat) : '<div class="empty">Sin datos</div>')}
+      ${dCard('Exposición por fase <small>suma P × I residual</small>', Object.keys(byPh).length ? dHB(Object.entries(byPh).map(([l, v]) => ({ l, v, c: 'var(--accent)' })).sort((a, b) => b.v - a.v)) : '<div class="empty">Sin datos</div>')}
+      ${dCard('Objetivos afectados', byObj.length ? dHB(byObj.map(r => Object.assign(r, { c: '#8b5cf6' }))) : '<div class="empty">Sin objetivos asignados</div>')}
+      ${dCard('Estado de los riesgos', bySt.length ? dHB(bySt) : '<div class="empty">Sin datos</div>')}
+      ${dCard('Agenda de revisión <small>ISO 31000 · 6.6</small>', next.length ? `<table class="tbl db-t"><thead><tr><th>Fecha</th><th>Riesgo</th><th>Responsable</th><th>Residual</th></tr></thead><tbody>${next.map(({ it, p }) => `<tr class="db-link" data-rkid="${it.id}" data-rkp="${p.id}"><td class="${it.dr < tdy ? 'due late' : ''}">${fmtD(it.dr)}</td><td><b>${esc(it.code)}</b> ${esc(it.name)}</td><td>${esc(it.owner || '—')}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0, 1)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin fechas de revisión programadas</div>')}
+      ${dCard('Historial de revisiones <small>cambios de valoración y estado</small>', hist.length ? `<table class="tbl db-t"><thead><tr><th>Fecha</th><th>Riesgo</th><th>Residual</th><th>Estado</th><th>Nota</th></tr></thead><tbody>${hist.map(({ x, r }) => `<tr class="db-link" data-rkid="${x.it.id}" data-rkp="${x.p.id}"><td>${fmtD(r.d)}</td><td><b>${esc(x.it.code)}</b></td><td>${rkBadge(r.p, r.i, 1)}</td><td>${rkL(RK_ST, r.st)}</td><td>${esc(r.n || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Aún no hay revisiones registradas</div>')}
+    </div>
+    <p class="cv-note">Registro e informe (6.7): use Excel (CSV) para exportar el registro de riesgos con su valoración, tratamiento y seguimiento. Cada cambio de valoración o de estado queda en el historial del riesgo.</p>`;
+}
+
+/* --- eventos --- */
+function rkOnChange(e) {
+  const el = e.target;
+  if (el.dataset.rkprj != null) { if (el.value === ALLID) { DB.allSel = null; return openAll(); } return openProject(el.value); }
+  if (el.dataset.rkf != null) { rkF()[el.dataset.rkf] = el.value; save(); return renderRisk(); }
+  if (ALL()) return;
+  if (el.dataset.rkc != null) return mutate(() => { rkDB().ctx[el.dataset.rkc] = el.value; });
+  if (el.dataset.rkap != null) return mutate(() => { rkDB().ap = +el.value; });
+  if (el.dataset.rkcp != null) return mutate(() => { rkDB().cp[el.dataset.rkcp] = el.value; });
+  if (el.dataset.rkci != null) return mutate(() => { rkDB().ci[el.dataset.rkci] = el.value; });
+  if (el.dataset.rkas != null) { const [id, k] = el.dataset.rkas.split(':'); return mutate(() => { const it = rkDB().items.find(x => x.id === id); if (it && it.acts[+k]) it.acts[+k].st = el.value; }); }
+}
+function rkOnClick(e) {
+  const v = e.target.closest('[data-rkv]'); if (v) { UI.rkv = v.dataset.rkv; save(); return renderRisk(); }
+  const m = e.target.closest('[data-rkm]'); if (m) { UI.rkm = m.dataset.rkm; save(); return renderRisk(); }
+  if (e.target.closest('[data-rkclr]')) { UI.rkf = {}; save(); return renderRisk(); }
+  if (e.target.closest('[data-rkcsv]')) return rkCSV();
+  if (e.target.closest('[data-rknew]')) return rkEdit(null);
+  if (e.target.closest('[data-rktpl]')) return rkTemplate();
+  const r = e.target.closest('[data-rkid]'); if (r) { const pid = r.dataset.rkp, id = r.dataset.rkid; if (ALL() || pid !== P.id) { openProject(pid); toast('Proyecto abierto para editar el riesgo'); } return rkEdit(id); }
+}
+
+/* --- formulario del riesgo --- */
+let RKE = null;
+function rkEdit(id) {
+  if (ALL()) return toast('Elija un proyecto para editar sus riesgos');
+  const D = rkDB(), src = id && D.items.find(x => x.id === id);
+  RKE = src ? JSON.parse(JSON.stringify(src)) : { id: uid(), code: 'R-' + String(D.seq + 1).padStart(3, '0'), type: 'a', cat: 'tec', obj: [], name: '', cause: '', cons: '', task: '', owner: '', controls: '', ce: '', p0: 3, i0: 3, p: 3, i: 3, tr: '', acts: [], pt: null, it: null, st: 'id', di: todayDay(), dr: null, rv: [], notes: '' };
+  const E = RKE, sel = (k, arr, v) => `<select class="in" data-rf="${k}">${arr.map(([a, l]) => `<option value="${a}" ${String(v ?? '') === String(a) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const pOpt = RK_P.map(([n, l]) => [n, `${n} · ${l}`]), iOpt = RK_I.map(([n, l]) => [n, `${n} · ${l}`]), tasks = T().map(t => [t.id, `${R[t.id].wbs} ${esc(t.name)}`]);
+  const ppl = (DB.cat && DB.cat.pe || []).filter(x => !x.off).map(x => x.n || x.c).filter(Boolean);
+  const pi = (pk, ik, lbl, opt) => `<div class="fld"><label>${lbl}</label><div class="rk-pi">${sel(pk, opt ? [['', '—'], ...pOpt] : pOpt, E[pk])}<span>×</span>${sel(ik, opt ? [['', '—'], ...iOpt] : iOpt, E[ik])}<span data-rkbg="${pk}">${rkBadge(E[pk], E[ik])}</span></div></div>`;
+  const sub = (n, t, c) => `<div class="rk-fs"><div class="rk-fh"><b>${n}</b> ${t} <small>${c}</small></div>`;
+  modal(`${src ? 'Riesgo ' + esc(E.code) : 'Nuevo riesgo'}`, `<datalist id="rkPpl">${ppl.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    ${sub(1, 'Identificación', 'ISO 31000 · 6.4.2 — qué puede pasar, por qué y con qué efecto')}
+      <div class="three"><div class="fld"><label>Código</label><input class="in" data-rf="code" value="${esc(E.code)}"></div><div class="fld"><label>Tipo</label>${sel('type', [['a', 'Amenaza (negativo)'], ['o', 'Oportunidad (positivo)']], E.type)}</div><div class="fld"><label>Categoría (fuente)</label>${sel('cat', RK_CAT, E.cat)}</div></div>
+      <div class="fld"><label>Evento de riesgo</label><input class="in" data-rf="name" value="${esc(E.name)}" placeholder="Ej.: Nivel freático más alto que el previsto en los sondeos"></div>
+      <div class="two"><div class="fld"><label>Causa / fuente</label><textarea class="in" rows="2" data-rf="cause">${esc(E.cause)}</textarea></div><div class="fld"><label>Consecuencia</label><textarea class="in" rows="2" data-rf="cons">${esc(E.cons)}</textarea></div></div>
+      <div class="fld"><label>Objetivos afectados</label><div class="days">${RK_OBJ.map(([k, l]) => `<label><input type="checkbox" data-rfo="${k}" ${(E.obj || []).includes(k) ? 'checked' : ''}>${l}</label>`).join('')}</div></div>
+      <div class="two"><div class="fld"><label>Tarea o fase asociada</label>${sel('task', [['', 'Todo el proyecto'], ...tasks], E.task)}</div><div class="fld"><label>Responsable (dueño del riesgo)</label><input class="in" list="rkPpl" data-rf="owner" value="${esc(E.owner)}"></div></div></div>
+    ${sub(2, 'Análisis', 'ISO 31000 · 6.4.3 — probabilidad, consecuencia y controles existentes')}
+      ${pi('p0', 'i0', 'Riesgo inherente (sin controles) · Probabilidad × Impacto')}
+      <div class="two"><div class="fld"><label>Controles existentes</label><textarea class="in" rows="2" data-rf="controls">${esc(E.controls)}</textarea></div><div class="fld"><label>Eficacia de los controles</label>${sel('ce', RK_CE, E.ce)}</div></div>
+      ${pi('p', 'i', 'Riesgo residual actual (con controles) · Probabilidad × Impacto')}</div>
+    ${sub(3, 'Valoración', 'ISO 31000 · 6.4.4 — comparación con el nivel aceptable')}<div id="rkVal">${rkValHtml()}</div></div>
+    ${sub(4, 'Tratamiento', 'ISO 31000 · 6.5 — opción y plan de acción')}
+      <div class="fld"><label>Opción de tratamiento</label>${sel('tr', RK_TR, E.tr)}</div>
+      <div class="fld"><label>Acciones</label><div id="rkActs">${rkActsHtml()}</div><button class="btn" data-rkaadd style="margin-top:6px">+ Agregar acción</button></div>
+      ${pi('pt', 'it', 'Riesgo objetivo tras el tratamiento · Probabilidad × Impacto', 1)}</div>
+    ${sub(5, 'Seguimiento y revisión', 'ISO 31000 · 6.6')}
+      <div class="three"><div class="fld"><label>Estado</label>${sel('st', RK_ST.map(s => [s[0], s[1]]), E.st)}</div><div class="fld"><label>Fecha de identificación</label><input class="in" type="date" data-rf="di" value="${E.di != null ? iso(E.di) : ''}"></div><div class="fld"><label>Próxima revisión</label><input class="in" type="date" data-rf="dr" value="${E.dr != null ? iso(E.dr) : ''}"></div></div>
+      <div class="fld"><label>Nota de esta revisión (queda en el historial)</label><input class="in" data-rf="_n" placeholder="Ej.: se confirmó nivel freático a 2,5 m en TAL-002"></div>
+      ${(E.rv || []).length ? `<div class="fld"><label>Historial</label><div class="lst">${E.rv.slice().reverse().map(r => `<div class="li"><span style="width:70px">${fmtD(r.d)}</span>${rkBadge(r.p, r.i, 1)}<span style="flex:1">${rkL(RK_ST, r.st)}${r.n ? ' · ' + esc(r.n) : ''}</span></div>`).join('')}</div></div>` : ''}
+      <div class="fld"><label>Observaciones</label><textarea class="in" rows="2" data-rf="notes">${esc(E.notes)}</textarea></div></div>
+    ${src ? '<button class="btn danger" data-rkdel>Eliminar riesgo</button>' : ''}`, rkSaveForm, src ? 'Guardar' : 'Crear riesgo');
+  const box = $('#modal .modal'); box.classList.add('wide');
+  box.oninput = box.onchange = rkFormEv; box.addEventListener('click', rkFormClick);
+}
+function rkValHtml() {
+  const E = RKE, s = (E.p || 0) * (E.i || 0), ap = rkDB().ap, l = rkLv(s);
+  if (E.type === 'o') return `<div class="rk-val ok">Oportunidad: nivel ${rkBadge(E.p, E.i)}. Considere asumir o aumentar el riesgo para aprovecharla.</div>`;
+  return `<div class="rk-val ${s > ap ? 'bad' : 'ok'}">Residual ${rkBadge(E.p, E.i)} · nivel aceptable ≤ ${ap}. ${s > ap ? '<b>Requiere tratamiento.</b> ' + l[5] : 'Aceptable: mantener controles y seguimiento.'}</div>`;
+}
+function rkActsHtml() {
+  const A = RKE.acts || [];
+  return A.length ? `<table class="tbl rk-at"><thead><tr><th>Acción</th><th>Responsable</th><th>Fecha</th><th>Costo</th><th>Estado</th><th></th></tr></thead><tbody>${A.map((a, k) => `<tr>
+    <td><input class="in" data-ra="${k}" data-rk="a" value="${esc(a.a)}" placeholder="Describa la acción"></td><td><input class="in" list="rkPpl" data-ra="${k}" data-rk="r" value="${esc(a.r || '')}"></td>
+    <td><input class="in" type="date" data-ra="${k}" data-rk="d" value="${a.d != null ? iso(a.d) : ''}"></td><td><input class="in" type="number" min="0" data-ra="${k}" data-rk="c" value="${+a.c || ''}" style="width:90px"></td>
+    <td><select class="in" data-ra="${k}" data-rk="st">${RK_AS.map(([v, l]) => `<option value="${v}" ${a.st === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td><td><button class="x" data-rkax="${k}" title="Quitar">✕</button></td></tr>`).join('')}</tbody></table>` : '<div class="li" style="color:var(--muted)">Sin acciones</div>';
+}
+function rkFormEv(e) {
+  const el = e.target, E = RKE; if (!E) return;
+  if (el.dataset.rf) { const k = el.dataset.rf; let v = el.value;
+    if (['p0', 'i0', 'p', 'i', 'pt', 'it'].includes(k)) v = v === '' ? null : +v; else if (k === 'di' || k === 'dr') v = toDay(v);
+    E[k] = v;
+    const pk = { i0: 'p0', i: 'p', it: 'pt' }[k] || k, ik = { p0: 'i0', p: 'i', pt: 'it' }[pk], bg = $(`[data-rkbg="${pk}"]`); if (bg && ik) bg.innerHTML = rkBadge(E[pk], E[ik]);
+    if (['p', 'i', 'type'].includes(k)) $('#rkVal').innerHTML = rkValHtml();
+    if ((k === 'p0' || k === 'i0') && !E._ed && !rkDB().items.some(x => x.id === E.id)) { // riesgo nuevo: el residual sigue al inherente hasta que se edite
+      E.p = E.p0; E.i = E.i0; $('[data-rf="p"]').value = E.p; $('[data-rf="i"]').value = E.i; $('[data-rkbg="p"]').innerHTML = rkBadge(E.p, E.i); $('#rkVal').innerHTML = rkValHtml(); }
+    if (k === 'p' || k === 'i') E._ed = 1;
+    return; }
+  if (el.dataset.rfo) { E.obj = $$('[data-rfo]:checked').map(x => x.dataset.rfo); return; }
+  if (el.dataset.ra != null) { const a = E.acts[+el.dataset.ra], f = el.dataset.rk; if (!a) return; a[f] = f === 'd' ? toDay(el.value) : f === 'c' ? Math.max(0, +el.value || 0) : el.value; }
+}
+function rkFormClick(e) {
+  const E = RKE; if (!E) return;
+  if (e.target.closest('[data-rkaadd]')) { E.acts.push({ id: uid(), a: '', r: E.owner || '', d: null, c: 0, st: 'p' }); $('#rkActs').innerHTML = rkActsHtml(); const ins = $$('#rkActs [data-rk="a"]'); ins[ins.length - 1].focus(); if (!E.tr) toast('Elija también la opción de tratamiento'); return; }
+  const ax = e.target.closest('[data-rkax]'); if (ax) { E.acts.splice(+ax.dataset.rkax, 1); $('#rkActs').innerHTML = rkActsHtml(); return; }
+  if (e.target.closest('[data-rkdel]')) { if (!confirm(`¿Eliminar el riesgo ${E.code}?`)) return; const id = E.id; $('#modal').classList.remove('open'); RKE = null; return mutate(() => { const D = rkDB(); D.items = D.items.filter(x => x.id !== id); }); }
+}
+function rkSaveForm() {
+  const E = RKE; if (!E) return true;
+  if (!String(E.name || '').trim()) { toast('Describa el evento de riesgo'); return false; }
+  if (!E.p0 || !E.i0) { toast('Valore la probabilidad y el impacto inherentes'); return false; }
+  const n = E._n; delete E._n; delete E._ed; delete E._pr; E.acts = (E.acts || []).filter(a => String(a.a || '').trim());
+  if (E.p == null) E.p = E.p0; if (E.i == null) E.i = E.i0;
+  if (E.st === 'id' && E.p0 && E.i0) E.st = 'an';
+  if (E.st === 'an' && E.acts.some(a => a.st === 'p' || a.st === 'e')) E.st = 'tr';
+  mutate(() => {
+    const D = rkDB(), i = D.items.findIndex(x => x.id === E.id), old = i >= 0 ? D.items[i] : null;
+    E.rv = E.rv || []; if (!old || old.p !== E.p || old.i !== E.i || old.st !== E.st || n) { E.rv = E.rv.filter(r => !(r.d === todayDay() && !r.n && !n)); E.rv.push({ d: todayDay(), p: E.p, i: E.i, st: E.st, n: n || (old ? '' : 'Identificación') }); }
+    if (i >= 0) D.items[i] = E; else { D.items.push(E); D.seq++; }
+  });
+  RKE = null; toast('Riesgo guardado'); return true;
+}
+
+/* --- riesgos sugeridos para un estudio geotécnico --- */
+function rkTemplate() {
+  if (ALL()) return;
+  const ph = re => { const t = T().find(x => !x.parent && re.test(x.name)); return t ? t.id : ''; };
+  const S = [ // [nombre, causa, consecuencia, cat, obj, fase, p0, i0, p, i, controles, ce, tr, acción, pt, it]
+    ['Condiciones del subsuelo distintas a las previstas', 'Información previa escasa; rellenos, roca o bloques no esperados', 'Cambio de equipo o método, mayor duración y costo de las perforaciones', 'geo', ['pla', 'cos'], /taladr/i, 3, 4, 3, 3, 'Revisión de información secundaria y visita previa al sitio', 'pa', 'con', 'Prever equipo alterno (rotación) y partida de contingencia', 2, 3],
+    ['Nivel freático alto o flujo de agua en los sondeos', 'Temporada de lluvias; acuíferos someros', 'Derrumbe de paredes, pérdida de muestras y menor rendimiento', 'geo', ['pla', 'cal'], /taladr/i, 3, 3, 3, 3, 'Uso de revestimiento y lodos', 'pa', 'pro', 'Disponer de tubería de revestimiento y bomba en campo', 2, 2],
+    ['Lluvias intensas impiden el acceso y la perforación', 'Temporada invernal; vías destapadas', 'Días improductivos y reprogramación del frente de campo', 'cli', ['pla', 'cos'], /taladr/i, 4, 3, 4, 3, 'Seguimiento del pronóstico del clima', 'de', 'pro', 'Programar los frentes críticos en ventana seca y prever días de holgura', 3, 2],
+    ['Daño a redes de servicios enterradas', 'Planos de redes incompletos o desactualizados', 'Interrupción de servicios, accidente y reclamaciones', 'sst', ['sst', 'cos', 'rep'], /taladr/i, 2, 5, 2, 4, 'Consulta de planos de redes', 'pa', 'pro', 'Detección de redes (georradar) y apique manual de 1,5 m antes de perforar', 1, 4],
+    ['Accidente de trabajo en la operación de equipos', 'Partes móviles, cargas suspendidas, trabajo prolongado', 'Lesiones al personal, suspensión de actividades', 'sst', ['sst', 'pla'], /taladr/i, 2, 5, 2, 4, 'Plan SST, EPP, permisos de trabajo', 'pa', 'pro', 'Inspección preoperacional diaria y charla de seguridad', 1, 4],
+    ['Falla mecánica del equipo de perforación', 'Desgaste, falta de mantenimiento, repuestos lejanos', 'Parada del frente y retraso del cronograma', 'rec', ['pla', 'cos'], /taladr/i, 3, 3, 3, 3, 'Mantenimiento preventivo', 'pa', 'con', 'Inventario de repuestos críticos y equipo de respaldo identificado', 2, 2],
+    ['Demora en permisos de ingreso a predios', 'Propietarios no identificados; trámites con entidades', 'Inicio tardío de los trabajos de campo', 'leg', ['pla'], /prelim|precontr/i, 3, 3, 3, 3, 'Gestión predial con el cliente', 'de', 'com', 'Solicitar los permisos con el cliente desde la etapa precontractual', 2, 2],
+    ['Oposición de la comunidad a los trabajos', 'Falta de socialización; experiencias previas negativas', 'Bloqueos, suspensión y daño reputacional', 'soc', ['pla', 'rep'], /prelim|precontr/i, 2, 4, 2, 4, 'Ninguno formal', 'no', 'pro', 'Socializar el proyecto con líderes y comunidad antes de movilizar', 1, 3],
+    ['Interferencia en los ensayos geofísicos', 'Ruido, vibraciones, redes eléctricas o tráfico', 'Datos de baja calidad que requieren repetir líneas', 'tec', ['cal', 'pla'], /geof/i, 3, 3, 3, 3, 'Verificación de datos en campo', 'pa', 'pro', 'Programar los registros en horarios de bajo ruido y repetir lecturas dudosas', 2, 2],
+    ['Pérdida o alteración de muestras', 'Manejo, embalaje o transporte inadecuados', 'Resultados de laboratorio no representativos y reprocesos', 'cal', ['cal', 'pla'], /laborat/i, 2, 4, 2, 3, 'Procedimiento de rotulado y embalaje', 'pa', 'pro', 'Cadena de custodia y transporte en cajas acolchadas', 1, 3],
+    ['Retraso en los ensayos de laboratorio', 'Capacidad limitada del laboratorio; picos de demanda', 'Entrega tardía del informe', 'log', ['pla'], /laborat/i, 3, 3, 3, 3, 'Programación con el laboratorio', 'pa', 'com', 'Acordar tiempos de respuesta y tener un laboratorio alterno', 2, 2],
+    ['Derrame de lodos o combustibles', 'Manejo inadecuado de insumos en campo', 'Daño ambiental y sanciones', 'amb', ['amb', 'rep'], /taladr/i, 2, 3, 2, 3, 'Kit antiderrames', 'pa', 'pro', 'Bandejas de contención y disposición de lodos en sitio autorizado', 1, 3],
+    ['Aumento de costos de transporte e insumos', 'Inflación, combustible, cambios de mercado', 'Menor margen del proyecto', 'fin', ['cos'], null, 3, 2, 3, 2, 'Cotizaciones vigentes', 'pa', 'ret', 'Monitorear precios mensualmente y negociar tarifas con proveedores', 3, 2],
+    ['Errores o inconsistencias en el informe final', 'Presión de plazo; falta de revisión técnica', 'Observaciones del cliente y reprocesos', 'cal', ['cal', 'rep'], /inform/i, 2, 4, 2, 3, 'Revisión por el director del proyecto', 'pa', 'pro', 'Revisión técnica independiente antes de la entrega', 1, 3],
+    ['Información geotécnica existente reduce sondeos', 'Estudios previos de la zona disponibles', 'Ahorro de costo y plazo en la exploración', 'geo', ['cos', 'pla'], /prelim|precontr/i, 2, 3, 2, 3, '', '', 'opo', 'Solicitar estudios previos a la entidad y al cliente', 3, 3]];
+  const D = rkDB(), have = new Set(D.items.map(x => x.name.toLowerCase()));
+  const add = S.filter(s => !have.has(s[0].toLowerCase()));
+  if (!add.length) return toast('Los riesgos sugeridos ya están en el registro');
+  if (!confirm(`Se agregarán ${add.length} riesgos típicos de un estudio geotécnico para que los revise y ajuste. ¿Continuar?`)) return;
+  mutate(() => { const D = rkDB(), d = todayDay();
+    add.forEach(s => { D.seq++; const [name, cause, cons, cat, obj, re, p0, i0, p, i, controls, ce, tr, acc, pt, it] = s;
+      D.items.push({ id: uid(), code: 'R-' + String(D.seq).padStart(3, '0'), type: tr === 'opo' ? 'o' : 'a', cat, obj, name, cause, cons, task: re ? ph(re) : '', owner: '', controls, ce, p0, i0, p, i, tr,
+        acts: [{ id: uid(), a: acc, r: '', d: null, c: 0, st: 'p' }], pt, it, st: 'an', di: d, dr: d + 14, rv: [{ d, p, i, st: 'an', n: 'Riesgo sugerido (plantilla)' }], notes: '' }); }); });
+  toast(`${add.length} riesgos agregados: revise su valoración y asigne responsables`);
+}
+
+/* --- exportación --- */
+function rkCSV() {
+  const q = v => { v = String(v ?? ''); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const L = rkFiltered(), lines = [['Registro de riesgos · ISO 31000'], ['Alcance', ALL() ? 'Consolidado' : P.name], ['Fecha', fmtD(todayDay())], [],
+    ['Código', 'Proyecto', 'Tipo', 'Categoría', 'Evento de riesgo', 'Causa', 'Consecuencia', 'Objetivos', 'Tarea / fase', 'Responsable', 'P inh.', 'I inh.', 'Nivel inh.', 'Controles', 'Eficacia',
+      'P res.', 'I res.', 'Nivel res.', 'Valoración res.', 'Supera nivel aceptable', 'Opción de tratamiento', 'Acciones', 'P obj.', 'I obj.', 'Nivel obj.', 'Estado', 'Identificado', 'Próx. revisión', 'Observaciones']];
+  L.forEach(({ it, p }) => { const [pr, ir] = rkPI(it, 'res'), [po, io] = rkPI(it, 'obj');
+    lines.push([it.code, p.name, it.type === 'o' ? 'Oportunidad' : 'Amenaza', rkL(RK_CAT, it.cat), it.name, it.cause, it.cons, (it.obj || []).map(k => rkL(RK_OBJ, k)).join(', '), rkTaskName(it, p), it.owner,
+      it.p0, it.i0, rkSc(it, 'inh'), it.controls, rkL(RK_CE, it.ce || ''), pr, ir, rkSc(it, 'res'), rkLv(rkSc(it, 'res'))[1], rkOver(it, p) ? 'Sí' : 'No', it.tr ? rkL(RK_TR, it.tr) : '',
+      (it.acts || []).map(a => `${a.a} [${rkL(RK_AS, a.st)}${a.r ? ', ' + a.r : ''}${a.d != null ? ', ' + fmtD(a.d) : ''}]`).join(' | '), po, io, rkSc(it, 'obj'), rkL(RK_ST, it.st), it.di != null ? fmtD(it.di) : '', it.dr != null ? fmtD(it.dr) : '', it.notes]); });
+  download(fname('csv').replace(/\.csv$/, ' - riesgos ISO 31000.csv'), '﻿' + lines.map(l => l.map(q).join(';')).join('\r\n'), 'text/csv;charset=utf-8');
+}
+
+/* --- riesgos en el panel de detalles y en el Dashboard Estratégico --- */
+function rkDrawer(t) {
+  if (ALL()) return '';
+  const ids = new Set([t.id]); const walk = id => (R[id] ? R[id].kids : []).forEach(k => { ids.add(k); walk(k); }); walk(t.id);
+  const xs = rkDB().items.filter(x => x.task && ids.has(x.task) && rkAct(x));
+  return `<div class="fld" style="margin-top:12px"><label>Riesgos asociados (ISO 31000)</label><div class="lst">${xs.map(x => `<div class="li db-link" data-rkopen="${x.id}"><b style="width:52px">${esc(x.code)}</b><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.name)}">${esc(x.name)}</span>${rkBadge(x.p || x.p0, x.i || x.i0, 1)}</div>`).join('') || '<div class="li" style="color:var(--muted)">Sin riesgos asociados</div>'}</div></div>`;
+}
+function rkDash() {
+  const L = rkScope().filter(x => rkAct(x.it) && x.it.type !== 'o');
+  if (!L.length) return `<div class="empty">Sin riesgos registrados · <a href="#" data-gorisk>abrir el módulo Riesgos</a></div>`;
+  const c = k => L.filter(x => rkLv(rkSc(x.it, 'res'))[0] === k).length, top = L.slice().sort((a, b) => rkSc(b.it, 'res') - rkSc(a.it, 'res')).slice(0, 5);
+  return `<div class="db-rks">${RK_LV.slice().reverse().map(l => `<div class="db-rk ${c(l[0]) && (l[0] === 'E' || l[0] === 'A') ? 'bad' : ''}"><b style="color:${c(l[0]) ? l[4] : ''}">${c(l[0])}</b><span>${l[1]}</span><small>nivel residual</small></div>`).join('')}</div>
+    <table class="tbl db-t"><thead><tr><th>Principales riesgos</th><th>Residual</th><th>Tratamiento</th></tr></thead><tbody>${top.map(({ it }) => `<tr class="db-link" data-gorisk><td><b>${esc(it.code)}</b> ${esc(it.name)}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0, 1)}</td><td>${it.tr ? rkL(RK_TR, it.tr) : '—'}</td></tr>`).join('')}</tbody></table>`;
 }
 
 /* ---------- plantilla por defecto ---------- */
