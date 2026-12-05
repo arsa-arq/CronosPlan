@@ -29,6 +29,15 @@ Abra **index.html** con doble clic (Chrome o Edge). No requiere instalación; so
 - **Calendario**: días laborables, festivos, horas por jornada (botón *Proyecto*).
 - **Exportar**: PDF/Imprimir, PNG, Excel (CSV), MS Project (XML), JSON. **Importar**: JSON y MS Project XML.
 
+## Riesgos (ISO 31000:2018)
+Módulo **Riesgos** en el menú lateral, organizado según el proceso de la norma:
+1. **Contexto y criterios** (6.3): objetivos, alcance, contexto externo e interno, partes interesadas, nivel de riesgo aceptable y escalas editables de probabilidad e impacto (matriz 5 × 5: Bajo 1–4, Moderado 5–9, Alto 10–14, Extremo 15–25).
+2. **Identificación y análisis** (6.4.2–6.4.3): registro de riesgos (amenazas y oportunidades) con causa → evento → consecuencia, categoría, objetivos afectados, tarea o fase asociada, responsable, controles existentes y su eficacia; valoración inherente y residual (P × I).
+3. **Valoración** (6.4.4): matriz de calor inherente / residual / objetivo y priorización frente al nivel aceptable.
+4. **Tratamiento** (6.5): opciones de la norma (evitar, asumir o aumentar, eliminar la fuente, modificar probabilidad o consecuencias, compartir, retener) y plan de acciones con responsable, fecha, costo y estado.
+5. **Seguimiento e informe** (6.6–6.7): indicadores, exposición por fase y categoría, agenda de revisión, historial de cambios y exportación a Excel (CSV).
+Botón **Riesgos sugeridos**: carga 15 riesgos típicos de un estudio geotécnico para ajustarlos. Los riesgos asociados a una tarea se ven en su panel de detalles y el resumen aparece en el Dashboard Estratégico.
+
 ## Temas visuales
 Botón de tema en la barra superior (junto a "Proyecto"). Opciones: **Sistema** (sigue el modo claro/oscuro del equipo), **Día**, **Noche**, **Cronos** (mitología griega: mármol, oro, azul egeo y franja de meandro griego) y **Times** (tonos cálidos de Claude: terracota #D97757, crema y marrón). Cada tema usa una sola fuente en todo el entorno: Arial (Sistema, Día y Noche), Times New Roman (Cronos) y Consolas (Times). La preferencia se guarda en el navegador (`cronosplan.theme`) y aplica a todos los módulos y proyectos.
 
