@@ -856,3 +856,11 @@ html[data-dev=cel] .rk-proc{display:none}
 html[data-dev=cel] .rk-sel{display:flex;overflow-x:auto;max-width:100%}
 html[data-dev=cel] .rk-sel button{flex:none;white-space:nowrap}
 html[data-dev=tab] .rk-side{display:none}
+.rk-pills{display:inline-flex;gap:4px;align-items:center}
+.rk-pills b{min-width:20px;padding:1px 6px;border-radius:9px;color:#fff;font-size:11px;text-align:center}
+.rk-pills small{color:var(--muted);font-size:11px}
+.rk-stk{height:18px}
+.rk-stk i{color:#fff;font-size:10.5px;font-weight:700;font-style:normal;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.rk-dsh{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;align-items:start}
+.rk-h5{margin:14px 0 6px;font-size:12px}.rk-h5 small{color:var(--muted);font-weight:400;margin-left:6px}
+html[data-dev=cel] .rk-dsh,html[data-dev=tab] .rk-dsh{grid-template-columns:1fr}

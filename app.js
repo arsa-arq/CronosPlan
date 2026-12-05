@@ -1093,7 +1093,7 @@ const dPR = (l, plan, real, sub, attr) => `<div class="db-pr${l ? '' : ' nl'}" $
 const dLight = h => `<i class="db-sem ${h}" title="${{ g: 'En control', a: 'En observación', r: 'En riesgo', x: 'Terminado' }[h]}"></i>`;
 function dHealth(o) { if (o.prog >= 100) return 'x'; const s = o.spi, c = o.cpi;
   if ((s != null && s < 0.9) || (c != null && c < 0.9) || (o.ac > 0 && o.res < 0 && o.prog > 50)) return 'r';
-  if ((s != null && s < 0.97) || (c != null && c < 1) || o.late) return 'a'; return 'g'; }
+  if ((s != null && s < 0.97) || (c != null && c < 1) || o.late || (o.rk && o.rk.E)) return 'a'; return 'g'; }
 function dProj(cut) { // indicadores del proyecto activo (P/R ya calculados)
   const ts = T(), leaves = ts.filter(t => !R[t.id].kids.length), roots = ts.filter(t => !t.parent);
   const W = leaves.reduce((s, t) => s + R[t.id].w, 0);
@@ -1115,7 +1115,7 @@ function dPortfolio(cut, ids, area) {
     const stg = {}; o.live.forEach(t => { const g = (BGROUPS.find(g => g[2].includes(t.status)) || BGROUPS[0])[0]; const c = costTot(t.id, cut); stg[g] = (stg[g] || 0) + (c.bac || 0); });
     const cob = []; q.tasks.forEach(t => (t.cobros || []).forEach(c => cob.push(c)));
     out.push({ id: q.id, name: q.name, col: RCOLORS[qi % RCOLORS.length], prog: o.prog, plan: o.plan, bac: o.bac, pv: o.pv, ev: o.ev, ac: o.ac, fac: o.fac, res: o.res, spi: o.spi, cpi: o.cpi,
-      a: o.a, b: o.b, fin: o.fin, varE: o.varE, late: o.late.length, n: o.live.length, stg, cob });
+      a: o.a, b: o.b, fin: o.fin, varE: o.varE, late: o.late.length, n: o.live.length, stg, cob, rk: rkSum(rkDB(q0).items.map(it => ({ it, p: q0 })).filter(x => !area || rkPhase(x.it, x.p) === area), cut) });
   });
     P = cur; if (P) { buildCal(); compute(); }
   out.forEach(o => o.h = dHealth(o));
@@ -1183,6 +1183,7 @@ function renderDashboard() {
   m.onclick = e => {
     if (e.target.closest('[data-cutreset]')) { P.cut = null; save(); return render(); }
     const b = e.target.closest('[data-dlv]'); if (b) { UI.dlv = b.dataset.dlv; save(); return render(); }
+    const rk = e.target.closest('[data-rkid]'); if (rk) { const pid = rk.dataset.rkp; if (ALL() || pid !== P.id) openProject(pid); UI.rkv = 'reg'; setView('risk'); return rkEdit(rk.dataset.rkid); }
     const p = e.target.closest('[data-dprj]'); if (p) { UI.dlv = 'est'; return openProject(p.dataset.dprj); }
     if (e.target.closest('[data-gorisk]')) { e.preventDefault(); UI.rkv = 'mat'; return setView('risk'); }
     const t = e.target.closest('[data-id]'); if (t && byId(t.dataset.id)) openDrawer(t.dataset.id);
@@ -1206,6 +1207,7 @@ function dbCeo(cut, ids, area) {
   const PF = dPortfolio(cut, ids, area), act = PF.filter(o => o.prog < 100), S = f => PF.reduce((s, o) => s + (o[f] || 0), 0);
   const bac = S('bac'), pv = S('pv'), ev = S('ev'), ac = S('ac'), fac = S('fac'), res = fac - ac;
   const cpi = ac ? ev / ac : null, spi = pv ? ev / pv : null, mg = fac ? res / fac * 100 : null;
+  const S2 = f => PF.reduce((s, o) => s + (o.rk[f] || 0), 0);
   const risk = PF.filter(o => o.h === 'r').length, obs = PF.filter(o => o.h === 'a').length, cap = dCapacity(cut);
   const pctCap = c => c.tot ? Math.round(c.busy / c.tot * 100) : null;
   // facturación mensual (últimos 12 meses hasta el corte)
@@ -1226,13 +1228,15 @@ function dbCeo(cut, ids, area) {
       ${dK('Resultado', money(res), mg == null ? 'facturación − AC' : `margen ${dPct(mg)} sobre facturación`, cVar(res))}
       ${dK('CPI cartera', fIdx(cpi), cpi == null ? 'sin costo real' : cpi < 1 ? 'eficiencia en costos baja' : 'eficiente en costos', cIdx(cpi))}
       ${dK('SPI cartera', fIdx(spi), spi == null ? 'sin valor planificado' : spi < 1 ? 'avance por debajo del plan' : 'según o mejor que el plan', cIdx(spi))}
+      ${(() => { const E = S2('E'), A = S2('A'), ov = S2('over'); return dK('Riesgos de la cartera', `${E} <small>extremos</small> · ${A} <small>altos</small>`, `${ov} fuera del nivel aceptable · ${S2('lateA')} acciones vencidas`, E ? 'var(--crit)' : A ? '#ea580c' : '#059669'); })()}
       ${dK('Capacidad ocupada', pctCap(cap.pe) == null ? '—' : pctCap(cap.pe) + '%', `personal ${cap.pe.busy}/${cap.pe.tot} · equipos ${cap.eq.busy}/${cap.eq.tot}${cap.pe.over ? ` · ${cap.pe.over} sobreasignados` : ''}`, cap.pe.over ? 'var(--crit)' : '')}
     </div>${dMapBox()}</div>
     <div class="db-grid">
-      ${dCard('Salud de la cartera <small>clic en un proyecto para ver su tablero estratégico</small>', `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th></th><th>Proyecto</th><th>Avance real / prog.</th><th class="num">SPI</th><th class="num">CPI</th><th class="num">BAC</th><th class="num">Facturación</th><th class="num">Resultado</th><th>Fin previsto</th><th class="num">Atrasadas</th></tr></thead><tbody>
+      ${dCard('Salud de la cartera <small>clic en un proyecto para ver su tablero estratégico</small>', `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th></th><th>Proyecto</th><th>Avance real / prog.</th><th class="num">SPI</th><th class="num">CPI</th><th class="num">BAC</th><th class="num">Facturación</th><th class="num">Resultado</th><th>Fin previsto</th><th class="num">Atrasadas</th><th title="Riesgos residuales extremos y altos (ISO 31000)">Riesgos E / A</th></tr></thead><tbody>
         ${PF.map(o => `<tr data-dprj="${o.id}" class="db-link"><td>${dLight(o.h)}</td><td><b>${esc(o.name)}</b></td><td style="min-width:170px">${dPR('', o.plan, o.prog)}</td><td class="num" style="color:${cIdx(o.spi)}">${fIdx(o.spi)}</td><td class="num" style="color:${cIdx(o.cpi)}">${fIdx(o.cpi)}</td>
-          <td class="num">${money(o.bac)}</td><td class="num">${money(o.fac)}</td><td class="num" style="color:${cVar(o.res)}">${o.fac || o.ac ? money(o.res) : '—'}</td><td>${o.fin ? fmtL(o.fin) : 'Terminado'}${o.varE ? ` <small style="color:${o.varE > 0 ? 'var(--crit)' : '#059669'}">${o.varE > 0 ? '+' : ''}${o.varE} d LB</small>` : ''}</td><td class="num" style="color:${o.late ? 'var(--crit)' : ''}">${o.late}</td></tr>`).join('')}
-      </tbody></table></div><div class="db-leg">${dLight('g')}En control ${dLight('a')}En observación ${dLight('r')}En riesgo (SPI o CPI &lt; 0,90 o pérdida) ${dLight('x')}Terminado</div>`, 'w2')}
+          <td class="num">${money(o.bac)}</td><td class="num">${money(o.fac)}</td><td class="num" style="color:${cVar(o.res)}">${o.fac || o.ac ? money(o.res) : '—'}</td><td>${o.fin ? fmtL(o.fin) : 'Terminado'}${o.varE ? ` <small style="color:${o.varE > 0 ? 'var(--crit)' : '#059669'}">${o.varE > 0 ? '+' : ''}${o.varE} d LB</small>` : ''}</td><td class="num" style="color:${o.late ? 'var(--crit)' : ''}">${o.late}</td><td>${rkPills(o.rk)}</td></tr>`).join('')}
+      </tbody></table></div><div class="db-leg">${dLight('g')}En control ${dLight('a')}En observación ${dLight('r')}En riesgo (SPI o CPI &lt; 0,90 o pérdida) ${dLight('x')}Terminado · un riesgo extremo activo pasa el proyecto a observación</div>`, 'w2')}
+      ${dCard('Exposición al riesgo por proyecto <small>ISO 31000 · nivel residual de los riesgos activos</small>', rkCeoCard(PF), 'w2')}
       ${dCard('Facturación mensual · últimos 12 meses', bars)}
       ${dCard('Facturación vs. costo real por proyecto', top.some(o => o.fac || o.ac) ? `<div class="db-dual">${top.map(o => { const m2 = Math.max(1, ...top.map(z => Math.max(z.fac, z.ac)));
         return `<div class="db-hr" data-dprj="${o.id}"><span title="${esc(o.name)}">${esc(o.name)}</span><div><div class="db-tr"><i style="width:${o.fac / m2 * 100}%;background:#10b981"></i></div><div class="db-tr"><i style="width:${o.ac / m2 * 100}%;background:#f97316"></i></div></div><b style="color:${cVar(o.res)}">${money(o.res)}</b></div>`; }).join('')}</div>
@@ -1296,6 +1300,7 @@ function dbEst(cut) {
       ${dK('ETC · por gastar', money(etc), 'EAC − AC')}
       ${dK('TCPI', fIdx(tcpi), tcpi == null ? '' : tcpi > 1.1 ? 'eficiencia requerida difícil de lograr' : 'eficiencia requerida para cumplir BAC', tcpi != null && tcpi > 1.1 ? 'var(--crit)' : '')}
       ${dK('Resultado', money(o.res), `facturación ${money(o.fac)} − AC`, cVar(o.res))}
+      ${(() => { const k = rkSum(rkDScope(), cut); return dK('Riesgos E / A', `${k.E} / ${k.A}`, k.n ? `${k.over} fuera del nivel aceptable · exposición ${k.exp}` : 'sin riesgos registrados', k.E ? 'var(--crit)' : k.A ? '#ea580c' : '#059669'); })()}
     </div>${dMapBox()}</div>
     <div class="db-grid">
       ${dCard('Valor ganado y pronóstico de costo', evm, 'w2')}
@@ -1303,7 +1308,7 @@ function dbEst(cut) {
       ${dCard('Ejecución presupuestal por categoría', cats)}
       ${dCard('Hitos', hit)}
       ${dCard('Riesgos y ruta crítica', risks)}
-      ${dCard('Riesgos ISO 31000 <small>registro de riesgos del proyecto</small>', rkDash())}
+      ${dCard('Riesgos ISO 31000 <small>matriz residual, principales riesgos y tratamiento · clic para abrir</small>', rkDash(cut), 'w2')}
       ${C.leaves.length ? dCard('Curva S física (cantidades)', dwSCurve(C).replace(/^<h3>[^<]*<\/h3>/, ''), 'w2') : ''}
     </div>`;
 }
@@ -1342,6 +1347,7 @@ function dbOpe(cut) {
       ${dK('Equipos en campo', nEq, 'hoy, en este proyecto')}
       ${dK('Hitos en 14 días', msn.length, msn.length ? msn.map(t => t.name).slice(0, 2).join(' · ') : 'ninguno próximo')}
       ${dK('Registros en 7 días', logs.length, 'cantidades ejecutadas reportadas')}
+      ${(() => { const k = rkSum(rkDScope(), cut); return dK('Acciones de riesgo', `${k.lateA} <small>vencidas</small> · ${k.weekA} <small>en 7 d</small>`, `${k.revW} revisiones de riesgo en 7 días`, k.lateA ? 'var(--crit)' : ''); })()}
     </div>${dMapBox()}</div>
     <div class="db-grid">
       ${dCard('Agenda de los próximos 14 días <small>● en curso · fin en negrita si vence esta semana</small>', agenda, 'w2')}
@@ -1349,6 +1355,8 @@ function dbOpe(cut) {
       ${dCard('Recursos en campo hoy', recT)}
       ${dCard('Tareas por estado', dHB(stCnt))}
       ${dCard('Registro de ejecución · últimos 7 días', logT)}
+      ${dCard('Riesgos de las tareas en curso y próximas <small>controles a verificar en campo</small>', rkOpeTasks(run.concat(starts)))}
+      ${dCard('Riesgos · acciones y revisiones de la semana', rkOpeWeek(cut), 'w2')}
     </div>
     <h3>Avance físico (cantidades) <small style="color:var(--muted);font-weight:400">${C.leaves.length} tareas con cantidad programada</small></h3>
     ${C.leaves.length ? [dwKpis, dwPeriods, dwYield].map(f => f(C)).join('') : '<div class="empty">Ninguna tarea tiene cantidad programada. Defínala en la columna "Cant. prog." del Gantt o en el panel de detalles de la tarea.</div>'}`;
@@ -3066,12 +3074,60 @@ function rkDrawer(t) {
   const xs = rkDB().items.filter(x => x.task && ids.has(x.task) && rkAct(x));
   return `<div class="fld" style="margin-top:12px"><label>Riesgos asociados (ISO 31000)</label><div class="lst">${xs.map(x => `<div class="li db-link" data-rkopen="${x.id}"><b style="width:52px">${esc(x.code)}</b><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.name)}">${esc(x.name)}</span>${rkBadge(x.p || x.p0, x.i || x.i0, 1)}</div>`).join('') || '<div class="li" style="color:var(--muted)">Sin riesgos asociados</div>'}</div></div>`;
 }
-function rkDash() {
-  const L = rkScope().filter(x => rkAct(x.it) && x.it.type !== 'o');
+/* --- riesgos en los tableros (Gerencial, Estratégico y Operativo) --- */
+function rkDScope() { const a = UI.darea || ''; return rkScope().filter(x => !a || rkPhase(x.it, x.p) === a); }
+function rkSum(list, cut) { // resumen de riesgos activos (amenazas) y de su tratamiento
+  cut = cut ?? todayDay(); const k = { n: 0, E: 0, A: 0, M: 0, B: 0, over: 0, exp: '—', lateA: 0, weekA: 0, revW: 0, revL: 0, accT: 0, accH: 0, top: null }; let sum = 0;
+  list.forEach(({ it, p }) => { if (!rkAct(it)) return;
+    (it.acts || []).forEach(a => { if (a.st === 'x') return; k.accT++; if (a.st === 'h') { k.accH++; return; } if (a.d != null && a.d < cut) k.lateA++; else if (a.d != null && a.d <= cut + 7) k.weekA++; });
+    if (it.dr != null && it.dr <= cut + 7) { k.revW++; if (it.dr < cut) k.revL++; }
+    if (it.type === 'o') return; const s = rkSc(it, 'res'); k.n++; sum += s; k[rkLv(s)[0]]++; if (rkOver(it, p)) k.over++;
+    if (!k.top || s > k.top.s) k.top = { s, code: it.code, name: it.name, id: it.id, pid: p.id }; });
+  if (k.n) k.exp = (Math.round(sum / k.n * 10) / 10).toLocaleString('es-CO'); return k;
+}
+function rkPills(k) { return k && k.n ? `<span class="rk-pills">${k.E ? `<b style="background:${RK_LV[3][4]}" title="Extremos">${k.E}</b>` : ''}${k.A ? `<b style="background:${RK_LV[2][4]}" title="Altos">${k.A}</b>` : ''}${!k.E && !k.A ? '<small>sin E/A</small>' : ''}</span>` : '<small style="color:var(--muted)">—</small>'; }
+function rkStack(k) { const t = k.E + k.A + k.M + k.B; return t ? `<div class="db-stack rk-stk">${['E', 'A', 'M', 'B'].filter(l => k[l]).map(l => { const L = RK_LV.find(x => x[0] === l); return `<i style="width:${k[l] / t * 100}%;background:${L[4]}" title="${L[1]}: ${k[l]}">${k[l]}</i>`; }).join('')}</div>` : '<small style="color:var(--muted)">Sin riesgos registrados</small>'; }
+function rkCeoCard(PF) {
+  if (!PF.some(o => o.rk.n)) return `<div class="empty">Ningún proyecto tiene riesgos registrados · <a href="#" data-gorisk>abrir el módulo Riesgos</a></div>`;
+  const T0 = { E: 0, A: 0, M: 0, B: 0 }; PF.forEach(o => ['E', 'A', 'M', 'B'].forEach(l => T0[l] += o.rk[l]));
+  return `<div class="wl-wrap"><table class="tbl db-t"><thead><tr><th>Proyecto</th><th style="min-width:220px">Riesgos por nivel residual</th><th class="num">Fuera del nivel aceptable</th><th class="num">Exposición media</th><th class="num">Tratamiento</th><th class="num">Acciones vencidas</th><th>Riesgo principal</th></tr></thead><tbody>
+    ${PF.slice().sort((a, b) => (b.rk.E - a.rk.E) || (b.rk.A - a.rk.A) || (b.rk.over - a.rk.over)).map(o => { const k = o.rk;
+      return `<tr data-dprj="${o.id}" class="db-link"><td><b>${esc(o.name)}</b></td><td>${rkStack(k)}</td><td class="num" style="color:${k.over ? 'var(--crit)' : ''}">${k.n ? k.over : '—'}</td><td class="num">${k.exp}</td>
+        <td class="num">${k.accT ? dPct(k.accH / k.accT * 100) : '—'}</td><td class="num" style="color:${k.lateA ? 'var(--crit)' : ''}">${k.n ? k.lateA : '—'}</td><td>${k.top ? `<span data-rkid="${k.top.id}" data-rkp="${k.top.pid}">${rkBadge(...(() => { const it = rkDB(DB.projects.find(p => p.id === k.top.pid)).items.find(x => x.id === k.top.id); return [it.p || it.p0, it.i || it.i0]; })(), 1)} ${esc(k.top.code)} ${esc(k.top.name)}</span>` : '—'}</td></tr>`; }).join('')}
+  </tbody></table></div><div class="db-leg">${RK_LV.slice().reverse().map(l => `<span><i style="background:${l[4]}"></i>${l[1]} <b>${T0[l[0]]}</b></span>`).join('')}<span>Clic en el riesgo principal para abrirlo</span></div>`;
+}
+function rkDash(cut) { // tablero estratégico
+  const L = rkDScope(), thr = L.filter(x => rkAct(x.it) && x.it.type !== 'o'), k = rkSum(L, cut);
   if (!L.length) return `<div class="empty">Sin riesgos registrados · <a href="#" data-gorisk>abrir el módulo Riesgos</a></div>`;
-  const c = k => L.filter(x => rkLv(rkSc(x.it, 'res'))[0] === k).length, top = L.slice().sort((a, b) => rkSc(b.it, 'res') - rkSc(a.it, 'res')).slice(0, 5);
-  return `<div class="db-rks">${RK_LV.slice().reverse().map(l => `<div class="db-rk ${c(l[0]) && (l[0] === 'E' || l[0] === 'A') ? 'bad' : ''}"><b style="color:${c(l[0]) ? l[4] : ''}">${c(l[0])}</b><span>${l[1]}</span><small>nivel residual</small></div>`).join('')}</div>
-    <table class="tbl db-t"><thead><tr><th>Principales riesgos</th><th>Residual</th><th>Tratamiento</th></tr></thead><tbody>${top.map(({ it }) => `<tr class="db-link" data-gorisk><td><b>${esc(it.code)}</b> ${esc(it.name)}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0, 1)}</td><td>${it.tr ? rkL(RK_TR, it.tr) : '—'}</td></tr>`).join('')}</tbody></table>`;
+  const top = thr.slice().sort((a, b) => rkSc(b.it, 'res') - rkSc(a.it, 'res')).slice(0, 7);
+  const inh = thr.reduce((s, x) => s + rkSc(x.it, 'inh'), 0), res = thr.reduce((s, x) => s + rkSc(x.it, 'res'), 0), obj = thr.reduce((s, x) => s + rkSc(x.it, 'obj'), 0);
+  const bar = (l, v, c) => `<div class="db-hr"><span>${l}</span><div class="db-tr"><i style="width:${inh ? v / inh * 100 : 0}%;background:${c}"></i></div><b>${v}</b></div>`;
+  return `<div class="rk-dsh"><div>${rkGrid(thr, 'res')}</div><div>
+    <div class="db-rks">${RK_LV.slice().reverse().map(l => `<div class="db-rk ${k[l[0]] && (l[0] === 'E' || l[0] === 'A') ? 'bad' : ''}"><b style="color:${k[l[0]] ? l[4] : ''}">${k[l[0]]}</b><span>${l[1]}</span><small>nivel residual</small></div>`).join('')}</div>
+    <table class="tbl db-t"><thead><tr><th>Principales riesgos</th><th>Residual</th><th>Tratamiento</th><th class="num">Acciones</th></tr></thead><tbody>${top.map(({ it, p }) => { const a = (it.acts || []).filter(x => x.st !== 'x');
+      return `<tr class="db-link" data-rkid="${it.id}" data-rkp="${p.id}"><td><b>${esc(it.code)}</b> ${esc(it.name)}${rkOver(it, p) ? ' <b class="rk-warn" title="Supera el nivel aceptable">!</b>' : ''}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0, 1)}</td><td>${it.tr ? rkL(RK_TR, it.tr) : '—'}</td><td class="num">${a.length ? `${a.filter(x => x.st === 'h').length}/${a.length}` : '—'}</td></tr>`; }).join('')}</tbody></table>
+    <h5 class="rk-h5">Exposición total (suma P × I) <small>efecto de controles y tratamiento</small></h5>
+    <div class="db-hb">${bar('Inherente', inh, '#94a3b8')}${bar('Residual actual', res, '#ea580c')}${bar('Objetivo', obj, '#16a34a')}</div>
+    <div class="db-leg"><span>Acciones de tratamiento: <b>${k.accH}/${k.accT}</b> hechas</span>${k.lateA ? `<span style="color:var(--crit)"><b>${k.lateA}</b> vencidas</span>` : ''}<span><b>${k.over}</b> riesgos fuera del nivel aceptable</span>${k.revL ? `<span style="color:var(--crit)"><b>${k.revL}</b> revisiones vencidas</span>` : ''}</div>
+  </div></div>`;
+}
+function rkOpeTasks(tasks) { // riesgos asociados a las tareas en curso o que inician pronto (o a sus fases)
+  const L = rkDScope().filter(x => rkAct(x.it) && x.it.task), rows = [], seen = new Set();
+  tasks.forEach(t => { const anc = new Set(); let x = t; while (x) { anc.add(x.id); x = x.parent && byId(x.parent); } const pid = t._src || P.id;
+    L.forEach(({ it, p }) => { if (p.id !== pid || !anc.has(it.task) || seen.has(t.id + it.id)) return; seen.add(t.id + it.id); rows.push({ t, it, p }); }); });
+  rows.sort((a, b) => rkSc(b.it, 'res') - rkSc(a.it, 'res'));
+  return rows.length ? `<div class="wl-wrap" style="max-height:340px"><table class="tbl db-t"><thead><tr><th>Tarea</th><th>Riesgo</th><th>Residual</th><th>Control / acción a verificar</th></tr></thead><tbody>${rows.slice(0, 20).map(({ t, it, p }) => { const a = (it.acts || []).find(x => x.st === 'p' || x.st === 'e');
+    return `<tr class="db-link" data-rkid="${it.id}" data-rkp="${p.id}"><td>${R[t.id] ? R[t.id].wbs + ' ' : ''}${esc(t.name)}</td><td><b>${esc(it.code)}</b> ${esc(it.name)}</td><td>${rkBadge(it.p || it.p0, it.i || it.i0, 1)}</td><td><small>${esc(a ? a.a : it.controls || '—')}</small></td></tr>`; }).join('')}</tbody></table></div>`
+    : '<div class="empty">Las tareas en curso no tienen riesgos asociados</div>';
+}
+function rkOpeWeek(cut) { // acciones de tratamiento y revisiones vencidas o con fecha en los próximos 7 días
+  const out = []; rkDScope().forEach(({ it, p }) => { if (!rkAct(it)) return;
+    (it.acts || []).forEach(a => { if ((a.st === 'p' || a.st === 'e') && a.d != null && a.d <= cut + 7) out.push({ d: a.d, k: 'Acción', it, p, det: a.a, r: a.r || it.owner, st: rkL(RK_AS, a.st) }); });
+    if (it.dr != null && it.dr <= cut + 7) out.push({ d: it.dr, k: 'Revisión', it, p, det: 'Revisar valoración y controles', r: it.owner, st: rkL(RK_ST, it.st) }); });
+  out.sort((a, b) => a.d - b.d);
+  return out.length ? `<div class="wl-wrap" style="max-height:340px"><table class="tbl db-t"><thead><tr><th>Fecha</th><th>Tipo</th><th>Riesgo</th><th>Detalle</th><th>Responsable</th><th>Estado</th></tr></thead><tbody>${out.slice(0, 25).map(x => `<tr class="db-link" data-rkid="${x.it.id}" data-rkp="${x.p.id}">
+    <td class="${x.d < cut ? 'due late' : ''}">${fmtD(x.d)}${x.d < cut ? ' · vencida' : ''}</td><td><span class="tag" style="${x.k === 'Acción' ? 'background:#ffedd5;color:#9a3412' : 'background:#ede9fe;color:#5b21b6'}">${x.k}</span></td><td><b>${esc(x.it.code)}</b> ${esc(x.it.name)}</td><td>${esc(x.det)}</td><td>${esc(x.r || '—')}</td><td>${x.st}</td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty" style="color:#059669">Sin acciones ni revisiones de riesgo pendientes esta semana</div>';
 }
 
 /* ---------- plantilla por defecto ---------- */
