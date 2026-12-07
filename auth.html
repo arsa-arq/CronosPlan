@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Cronos Plan · Inicio de sesión</title></head>
+<body style="font:14px Arial,sans-serif;padding:24px;color:#334155">
+<p>Inicio de sesión completado. Esta ventana se cerrará sola…</p>
+<script>
+/* Página de retorno del inicio de sesión de OneDrive (Microsoft). Entrega la respuesta a Cronos Plan y se cierra. */
+try { var d = { href: location.href, t: Date.now() };
+  if ('BroadcastChannel' in window) new BroadcastChannel('cronosplan-auth').postMessage(d);
+  localStorage.setItem('cronosplan.auth', JSON.stringify(d)); setTimeout(function () { localStorage.removeItem('cronosplan.auth'); }, 2000);
+} catch (e) { }
+setTimeout(function () { window.close(); }, 600);
+</script></body></html>

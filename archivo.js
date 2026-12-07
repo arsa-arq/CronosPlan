@@ -65,8 +65,8 @@ function fsUI() {
   const f = !ALL() && fsInfo(P.id), d = f && FS.dirty.has(P.id);
   if (tag) {
     tag.className = 'ftag' + (d ? ' dirty' : '') + (f ? '' : ' none');
-    tag.textContent = ALL() ? '' : f ? (d ? '● ' : '') + f.n : 'sin archivo';
-    tag.title = ALL() ? '' : f ? (d ? 'Cambios sin guardar en ' : 'Guardado en ') + f.n + (f.t ? ' · ' + new Date(f.t).toLocaleString('es') : '') + ' (Ctrl+S)' : 'Este proyecto aún no tiene archivo: use Archivo › Guardar como (Ctrl+S)';
+    tag.textContent = ALL() ? '' : f ? (d ? '● ' : '') + (f.c ? '☁ ' : '') + f.n : 'sin archivo';
+    tag.title = ALL() ? '' : f ? (d ? 'Cambios sin guardar en ' : 'Guardado en ') + f.n + (f.c && typeof NB_PROV !== 'undefined' ? ' (' + NB_PROV[f.c.p].n + ')' : '') + (f.t ? ' · ' + new Date(f.t).toLocaleString('es') : '') + ' (Ctrl+S)' : 'Este proyecto aún no tiene archivo: use Archivo › Guardar como (Ctrl+S)';
   }
   const fb = $('#fileBtn'); if (fb) fb.classList.toggle('dirty', !!d);
   document.title = (ALL() ? 'Todos los proyectos' : (d ? '● ' : '') + (f ? f.n : P.name)) + ' — Cronos Plan';
@@ -106,17 +106,18 @@ async function fsPerm(h, write) {
   return (await h.requestPermission(o)) === 'granted';
 }
 async function fsWrite(h, data) { const w = await h.createWritable(); await w.write(data); await w.close(); }
-async function fsSaveProject(p, as, quiet) {
+async function fsSaveProject(p, as, quiet, startIn) {
   if (!p || p.id === ALLID) { toast('Elija un proyecto en el árbol para guardarlo'); return false; }
+  const f0 = fsInfo(p.id); if (!as && f0 && f0.c && typeof nbSaveProject === 'function') return nbSaveProject(p, quiet); // vinculado a Google Drive / OneDrive
   const data = fsBuild(p), base = (p.name || 'proyecto').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 60) || 'proyecto';
   let h = null;
   try {
     if (FS_API) {
       if (!as) h = await fsGetH(p.id);
       if (h && !(await fsPerm(h, true))) h = null;
-      if (!h) { if (quiet) return false; h = await showSaveFilePicker({ suggestedName: (fsInfo(p.id) || {}).n || base + FS_EXT, types: FS_TYPES }); }
+      if (!h) { if (quiet) return false; h = await showSaveFilePicker(Object.assign({ suggestedName: (fsInfo(p.id) || {}).n || base + FS_EXT, types: FS_TYPES }, startIn ? { startIn } : {})); }
       await fsWrite(h, data); await fsPutH(p.id, h); fsAddRecent(h, 'p', p.name);
-    } else download(base + FS_EXT, data, 'application/json');
+    } else { if (quiet) return false; download(base + FS_EXT, data, 'application/json'); }
   } catch (e) { if (e && e.name === 'AbortError') return false; toast('No se pudo guardar: ' + (e.message || e)); return false; }
   const name = h ? h.name : base + FS_EXT;
   DB.files[p.id] = { n: name, h: fsHash(fsPJSON(p)), t: Date.now() };
@@ -140,7 +141,7 @@ async function fsSaveCatalog(as, quiet) {
       if (h && !(await fsPerm(h, true))) h = null;
       if (!h) { if (quiet) return false; h = await showSaveFilePicker({ suggestedName: (fsInfo(FS_CAT) || {}).n || 'catalogo' + FS_EXT, types: FS_CTYPES }); }
       await fsWrite(h, data); await fsPutH(FS_CAT, h); fsAddRecent(h, 'c', 'Catálogo');
-    } else download('catalogo' + FS_EXT, data, 'application/json');
+    } else { if (quiet) return false; download('catalogo' + FS_EXT, data, 'application/json'); }
   } catch (e) { if (e && e.name === 'AbortError') return false; toast('No se pudo guardar el catálogo: ' + (e.message || e)); return false; }
   DB.files[FS_CAT] = { n: h ? h.name : 'catalogo' + FS_EXT, h: fsHash(fsCatJSON()), t: Date.now() };
   FS.dirty.delete(FS_CAT); save();
@@ -149,9 +150,9 @@ async function fsSaveCatalog(as, quiet) {
 }
 
 /* ---------- abrir ---------- */
-async function fsOpenPick() {
+async function fsOpenPick(startIn) {
   if (!FS_API) return fsInput(false);
-  let hs; try { hs = await showOpenFilePicker({ types: FS_TYPES, multiple: true }); } catch (e) { return; }
+  let hs; try { hs = await showOpenFilePicker(Object.assign({ types: FS_TYPES, multiple: true }, startIn && startIn.kind ? { startIn } : {})); } catch (e) { return; }
   for (const h of hs) await fsOpenHandle(h);
 }
 function fsInput(cat) {
@@ -163,23 +164,25 @@ async function fsOpenHandle(h) {
   try { if (!(await fsPerm(h, false))) return toast('Sin permiso para leer ' + h.name); await fsOpenText(await (await h.getFile()).text(), h, h.name); }
   catch (e) { toast('No se pudo abrir ' + (h.name || '') + ': ' + (e.message || e)); }
 }
-async function fsOpenText(txt, h, name) {
+async function fsOpenText(txt, h, name, cloud) { // cloud = { p, id, v, f } si viene de Google Drive / OneDrive
   let r; try { r = fsParse(txt); } catch (e) { return toast(`No se pudo abrir ${name}: ${e.message}`); }
   if (r.kind === 'catalog') return fsLoadCatalog(r.cat, h, name);
   const p = r.p, cur = DB.projects.find(x => x.id === p.id);
   if (cur) {
-    const ch = await fsGetH(p.id), same = h && ch && await ch.isSameEntry(h).catch(() => false);
-    if (same || (!h && fsInfo(p.id) && fsInfo(p.id).n === name)) {
+    const fi = fsInfo(p.id), ch = await fsGetH(p.id), same = cloud ? !!(fi && fi.c && fi.c.id === cloud.id) : h ? !!(ch && await ch.isSameEntry(h).catch(() => false)) : !!(fi && !fi.c && fi.n === name);
+    if (same) {
       if (FS.dirty.has(p.id) && !confirm(`"${p.name}" ya está abierto y tiene cambios sin guardar.\n\n¿Descartarlos y cargar la versión del archivo?`)) { openProject(p.id); return; }
       DB.projects[DB.projects.indexOf(cur)] = p;
     } else { p.id = uid(); DB.projects.push(p); }
   } else DB.projects.push(p);
   if (r.catalog) catMigrate([], r.catalog);
-  if (h) { await fsPutH(p.id, h); fsAddRecent(h, 'p', p.name); }
+  if (h) { await fsPutH(p.id, h); fsAddRecent(h, 'p', p.name); } else fsDelH(p.id);
+  if (cloud) nbAddRecent(cloud.p, { id: cloud.id, name }, p.name);
   openProject(p.id); // calcula y normaliza; la huella se toma después para no marcar cambios falsos
-  DB.files[p.id] = { n: h ? h.name : name, h: fsHash(fsPJSON(P)), t: Date.now() };
+  DB.files[p.id] = { n: h ? h.name : name, h: fsHash(fsPJSON(P)), t: Date.now() }; if (cloud) DB.files[p.id].c = cloud;
   FS.dirty.delete(p.id); save(); fsUI();
-  toast(`Abierto ${h ? h.name : name}`);
+  toast(`Abierto ${h ? h.name : name}${cloud ? ' desde ' + NB_PROV[cloud.p].n : ''}`);
+  return p.id;
 }
 async function fsLoadCatalog(cat, h, name) {
   const n = cat.eq.length + cat.pe.length;
@@ -195,7 +198,8 @@ async function fsOpenCatalog() {
   await fsOpenHandle(hs[0]);
 }
 async function fsOpenRecent(k) {
-  const r = (await fsRecent()).find(x => x.k === k); if (!r || !r.h) return toast('El archivo ya no está disponible');
+  const r = (await fsRecent()).find(x => x.k === k); if (r && r.c) return nbOpenFile(r.c.p, r.c.id);
+  if (!r || !r.h) return toast('El archivo ya no está disponible');
   await fsOpenHandle(r.h);
 }
 
@@ -246,22 +250,24 @@ async function fsVersionsModal() {
 const fsAutoMin = () => { try { return +localStorage.getItem(FS_AUTO_KEY) || 0; } catch (e) { return 0; } };
 function fsSetAuto(m) { try { localStorage.setItem(FS_AUTO_KEY, m); } catch (e) { } FS.lastAuto = Date.now(); toast(m ? `Autoguardado cada ${m} min (solo proyectos que ya tienen archivo)` : 'Autoguardado desactivado'); }
 setInterval(() => {
-  const m = fsAutoMin(); if (!m || !FS_API || Date.now() - FS.lastAuto < m * 60000) return;
+  const m = fsAutoMin(); if (!m || (!FS_API && !DB.projects.some(p => (fsInfo(p.id) || {}).c)) || Date.now() - FS.lastAuto < m * 60000) return;
   FS.lastAuto = Date.now(); if (FS.dirty.size) fsSaveAll(true).then(n => { if (n) toast(`Autoguardado: ${n} archivo(s)`); });
 }, 20000);
 
 /* ---------- menú Archivo ---------- */
 async function fileMenu(btn) {
-  const rec = FS_API ? (await fsRecent()).slice(0, 8) : [], am = fsAutoMin(), sc = navigator.platform && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+  const rec = (await fsRecent()).filter(r => FS_API || r.c).slice(0, 8), am = fsAutoMin(), sc = navigator.platform && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
   const k = s => `<small class="mk">${s}</small>`, cf = fsInfo(FS_CAT);
+  if (typeof nbPreload === 'function') nbPreload();
   openMenu(btn, `<div class="mh">Archivo</div>
     <button data-m="f:new">Nuevo proyecto</button>
     <button data-m="f:open">Abrir…${k(sc + 'O')}</button>
-    ${rec.length ? `<div class="mh">Recientes</div>${rec.map(r => `<button data-m="f:rec:${esc(r.k)}" title="${esc(r.p || '')}">${r.kind === 'c' ? '⚙ ' : ''}${esc(r.n)}</button>`).join('')}` : ''}
+    ${rec.length ? `<div class="mh">Recientes</div>${rec.map(r => `<button data-m="f:rec:${esc(r.k)}" title="${esc(r.p || '')}">${r.kind === 'c' ? '⚙ ' : r.c ? '☁ ' : ''}${esc(r.n)}</button>`).join('')}` : ''}
     <hr><button data-m="f:save">Guardar${k(sc + 'S')}</button>
     <button data-m="f:saveas">Guardar como…${k(sc + 'Mayús+S')}</button>
     <button data-m="f:saveall">Guardar todos</button>
     <button data-m="f:close">Cerrar proyecto</button>
+    ${typeof nbMenu === 'function' ? nbMenu() : ''}
     <hr><button data-m="f:vers">Versiones guardadas…</button>
     <div class="mh">Autoguardado${FS_API ? '' : ' (solo Chrome y Edge)'}</div>
     <div class="mrow">${[0, 2, 5, 10].map(m => `<button data-m="f:auto:${m}" class="${m === am ? 'on' : ''}" ${FS_API ? '' : 'disabled'}>${m ? m + ' min' : 'No'}</button>`).join('')}</div>
@@ -270,6 +276,7 @@ async function fileMenu(btn) {
     ${FS_API ? '' : '<hr><div class="mh" style="white-space:normal;max-width:260px">Este navegador no permite guardar sobre el archivo: Guardar descarga una copia. Use Chrome o Edge para trabajar directo sobre el archivo.</div>'}`);
 }
 function fsAct(a) {
+  if (a.startsWith('nb:')) return nbAct(a.slice(3));
   if (a.startsWith('rec:')) return fsOpenRecent(a.slice(4));
   if (a.startsWith('auto:')) return fsSetAuto(+a.slice(5));
   ({ new: fsNew, open: fsOpenPick, save: () => fsSaveProject(P), saveas: () => fsSaveProject(P, true), saveall: () => fsSaveAll(), close: fsClose, vers: fsVersionsModal,
