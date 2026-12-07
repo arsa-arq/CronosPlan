@@ -1547,6 +1547,7 @@ function repActive(F, L) {
 function renderReports() {
   const F = P.report = Object.assign(repDefaults(), P.report || {}); if (ALL()) DB.allReport = F; if (F.status) F.status = stKey(F.status);
   if (!F.kcols) Object.assign(F, { kcols: repDefaults().kcols });
+  if (F.kind === 'exec' && typeof ieRender === 'function') return ieRender();   // informe ejecutivo (informe.js)
   const L = F.kind === 'log', K = F.kind === 'risk', colsDef = K ? KCOLS : L ? LCOLS : RCOLS, groupsDef = K ? KGROUPS : L ? LGROUPS : RGROUPS, ckey = K ? 'kcols' : L ? 'lcols' : 'cols', PRS = K ? KPRESETS : RPRESETS;
   if (ALL() && !F.pjc) { F.pjc = 1; ['cols', 'lcols', 'kcols'].forEach(k => { if (F[k] && !F[k].includes('proj')) F[k].splice(Math.max(0, F[k].indexOf('name')), 0, 'proj'); }); }   // en el combinado se muestra la columna Proyecto
   const cols = F[ckey].filter(k => colsDef.some(c => c[0] === k));
@@ -1587,7 +1588,7 @@ function renderReports() {
       ${ks.map(k => `<label class="chk"><input type="checkbox" data-rc="${k}" ${cols.includes(k) ? 'checked' : ''}> ${colsDef.find(c => c[0] === k)[1]}</label>`).join('')}</div>`; }).join('');
   $('#main').innerHTML = `<div class="page rep">
     <div class="rhead"><h2>Informes</h2>
-      <div class="seg"><button data-kind="tasks" class="${L || K ? '' : 'on'}">Tareas del cronograma</button><button data-kind="log" class="${L ? 'on' : ''}">Registro de ejecución</button><button data-kind="risk" class="${K ? 'on' : ''}">Riesgos (ISO 31000)</button></div>
+      <div class="seg"><button data-kind="tasks" class="${L || K ? '' : 'on'}">Tareas del cronograma</button><button data-kind="log" class="${L ? 'on' : ''}">Registro de ejecución</button><button data-kind="risk" class="${K ? 'on' : ''}">Riesgos (ISO 31000)</button><button data-kind="exec">Informe ejecutivo</button></div>
       <span class="grow"></span><button class="btn" data-rx="print">PDF / Imprimir</button><button class="btn primary" data-rx="csv">Excel (CSV)</button></div>
     <div class="rbox">
       <div class="rrow">
@@ -3251,7 +3252,7 @@ function hideTip() { $('#tip').style.display = 'none'; }
 function onKey(e) {
   if (e.key === 'Escape' && GEO.pick) { geoPick(null); return; }
   const tag = (e.target.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
   if ($('#modal').classList.contains('open')) { if (e.key === 'Escape') $('#modal').classList.remove('open'); return; }
   const k = e.key, ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
