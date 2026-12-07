@@ -864,3 +864,22 @@ html[data-dev=tab] .rk-side{display:none}
 .rk-dsh{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;align-items:start}
 .rk-h5{margin:14px 0 6px;font-size:12px}.rk-h5 small{color:var(--muted);font-weight:400;margin-left:6px}
 html[data-dev=cel] .rk-dsh,html[data-dev=tab] .rk-dsh{grid-template-columns:1fr}
+/* ---------- archivo de proyecto (.cronos) ---------- */
+.file-btn .dic{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.ftag{background:none;border:1px dashed transparent;border-radius:7px;color:var(--nav-text);opacity:.85;font-size:12px;padding:4px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.ftag:hover{border-color:var(--nav-line);opacity:1}
+.ftag.dirty{color:#f59e0b;opacity:1;font-weight:600}
+.ftag.none{font-style:italic;opacity:.6}
+.ftag:empty{display:none}
+.menu .mk{margin-left:auto;color:var(--muted);font-size:11px;padding-left:16px}
+.menu .mrow{display:flex;gap:4px;padding:2px 4px}
+.menu .mrow button{justify-content:center;border:1px solid var(--line);padding:5px 6px}
+.menu .mrow button.on{background:var(--sel);font-weight:700;border-color:var(--accent)}
+.menu .mrow button:disabled{opacity:.5}
+.vtab{width:100%;border-collapse:collapse;font-size:12.5px}
+.vtab th,.vtab td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.vtab .btn{padding:4px 8px;font-size:12px}
+body.fs-drop::after{content:'Suelte el archivo .cronos para abrirlo';position:fixed;inset:12px;border:3px dashed var(--accent);border-radius:16px;background:color-mix(in srgb,var(--panel) 80%,transparent);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:700;color:var(--accent);z-index:3000;pointer-events:none}
+html[data-dev=cel] .ftag{display:none}
+.file-btn.dirty::after{content:'●';color:#f59e0b;margin-left:2px}
+.menu .mrow button{white-space:nowrap}

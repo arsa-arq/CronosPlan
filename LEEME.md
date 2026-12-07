@@ -1,7 +1,18 @@
 # Cronos Plan — Programador de proyectos
 
-Abra **index.html** con doble clic (Chrome o Edge). No requiere instalación; solo el mapa del módulo GeoEspacial necesita internet. Conserve la carpeta **lib/** junto a index.html. Los datos se guardan solos en el navegador; use *Exportar → Respaldo JSON* para copias de seguridad.
+Abra **index.html** con doble clic (Chrome o Edge). No requiere instalación; solo el mapa del módulo GeoEspacial necesita internet. Conserve las carpetas **lib/** e **icons/** y los archivos **archivo.js**, **manifest.webmanifest** y **sw.js** junto a index.html.
 
+## Archivos de proyecto (.cronos)
+Cada proyecto se guarda como un archivo propio **.cronos** (JSON por dentro), que usted guarda, copia y comparte como cualquier documento. No hay nube ni base de datos compartida.
+- Botón **Archivo** (barra superior): *Nuevo proyecto*, *Abrir…* (Ctrl+O, permite varios a la vez), *Recientes*, *Guardar* (Ctrl+S), *Guardar como…* (Ctrl+Mayús+S), *Guardar todos* y *Cerrar proyecto*. También puede arrastrar un archivo .cronos sobre la ventana.
+- En **Chrome y Edge**, Guardar escribe directo sobre el mismo archivo (la primera vez el navegador pide permiso). En otros navegadores, Guardar descarga una copia.
+- Junto al nombre del proyecto se ve el archivo; **●** indica cambios sin guardar (clic para guardar). Al cerrar la pestaña o el proyecto con cambios, la app avisa.
+- **Recuperación**: el navegador guarda una copia de trabajo; si se cierra sin guardar, al volver los cambios siguen ahí y la app lo indica.
+- **Versiones guardadas**: cada guardado deja una copia en el navegador (las 10 más recientes por proyecto) que se puede *Restaurar* o *Abrir como copia*.
+- **Autoguardado** (Chrome y Edge): No, 2, 5 o 10 minutos; guarda solo los proyectos que ya tienen archivo.
+- **Catálogo de Personal y Equipos** en archivo aparte (*catalogo.cronos*): *Abrir catálogo*, *Guardar catálogo* y *Guardar catálogo como*. Cada proyecto incluye además los registros del catálogo que usa.
+- El formato lleva encabezado (`format: "cronos"`, `version`, fecha); al abrir se valida y se aceptan también los respaldos JSON anteriores.
+- **App instalable**: si la app se publica en un sitio web (por ejemplo GitHub Pages), Chrome o Edge permiten *Instalar Cronos Plan*; queda en el escritorio, funciona sin internet y el doble clic sobre un archivo .cronos lo abre en la app.
 ## Funciones
 - **Árbol de proyectos** (panel izquierdo): *Todos los proyectos* muestra el consolidado (solo lectura) en todos los módulos; cada proyecto se ve y edita por separado.
 - **Gantt interactivo**: arrastre la barra para mover, los bordes para cambiar duración, el triángulo inferior para el avance.
