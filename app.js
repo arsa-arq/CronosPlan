@@ -225,8 +225,8 @@ function save() {
   $('#saveState').textContent = 'Guardando…';
   clearTimeout(saveT);
   saveT = setTimeout(() => {
-    try { localStorage.setItem(STORE, JSON.stringify(DB)); $('#saveState').textContent = 'Guardado ' + new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }); }
-    catch (e) { $('#saveState').textContent = 'Error al guardar'; toast('No se pudo guardar en el navegador. Exporte un respaldo JSON.'); }
+    try { localStorage.setItem(STORE, JSON.stringify(DB)); $('#saveState').textContent = 'Copia local ' + new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }); if (typeof fsAfterSave === 'function') fsAfterSave(); }
+    catch (e) { $('#saveState').textContent = 'Error al guardar'; toast('No se pudo guardar la copia de trabajo del navegador. Guarde el proyecto en su archivo (Ctrl+S).'); }
   }, 250);
 }
 const ALLID = '__all__', ALL = () => P && P.id === ALLID;
@@ -355,7 +355,7 @@ function visibleRows() {
   return out;
 }
 function render(keepView) {
-  $('#projName').textContent = ALL() ? (inAll().length === DB.projects.length ? 'Todos los proyectos (consolidado)' : `Consolidado: ${inAll().length} proyectos`) : P.name; renderTree();
+  $('#projName').textContent = ALL() ? (inAll().length === DB.projects.length ? 'Todos los proyectos (consolidado)' : `Consolidado: ${inAll().length} proyectos`) : P.name; renderTree(); if (typeof fsUI === 'function') fsUI();
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === UI.view));
   renderToolbar();
   if (UI.view === 'res' || UI.view === 'dash') UI.view = 'kpi'; if (UI.view === 'rcs') UI.view = 'cfgpe';
@@ -2212,6 +2212,7 @@ function navOpen(on) { document.body.classList.toggle('nav-open', on === undefin
 function onMenu(e) {
   const b = e.target.closest('[data-m]'); if (!b) return; closeMenu();
   const a = b.dataset.m;
+  if (a.startsWith('f:')) return fsAct(a.slice(2));
   if (a.startsWith('open:')) return openProject(a.slice(5));
   if (a === 'all') return openAll();
   if (a.startsWith('theme:')) return setTheme(a.slice(6));
@@ -3306,7 +3307,7 @@ function init() {
     ds.onpointerup = () => { ds.classList.remove('drag'); ds.onpointermove = ds.onpointerup = null; save(); render(); }; });
   $('#fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
   document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('#menu') && !e.target.closest('#projBtn,#ioBtn,#themeBtn,#devBtn,[data-a="baseline"]')) closeMenu();
+    if (!e.target.closest('#menu') && !e.target.closest('#fileBtn,#projBtn,#ioBtn,#themeBtn,#devBtn,[data-a="baseline"]')) closeMenu();
     if (!e.target.closest('#pop') && !e.target.closest('path.hit')) closePop();
   });
   document.addEventListener('keydown', onKey);
